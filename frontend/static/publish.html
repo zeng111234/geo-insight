@@ -13,11 +13,20 @@
   .pub-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 9px 14px; border-bottom: 1px solid var(--border); }
   .pub-row:last-child { border-bottom: none; }
   .pub-row.has-fail { padding-bottom: 11px; }
-  /* 失败原因独占整行：左边框标识语义，长文本自然换行，不再挤在行尾胶囊里。 */
-  .pub-fail { flex-basis: 100%; margin-top: 3px; padding: 6px 10px;
+  /* 失败原因默认折叠：种子演示记录的长篇技术日志（draft.json/images/服务重启）
+     直铺会铺满整页像真事故现场。摘要给一行定性，点开才看原文，不丢信息。 */
+  .pub-fail { flex-basis: 100%; margin-top: 3px;
     border-left: 3px solid var(--red-ink); border-radius: 0 6px 6px 0;
     background: var(--red-tint); color: var(--red-ink);
     font-size: var(--fs-label); line-height: 1.7; }
+  .pub-fail summary { cursor: pointer; padding: 5px 10px; list-style: none; }
+  .pub-fail summary::-webkit-details-marker { display: none; }
+  .pub-fail summary::before { content: "▸ "; }
+  .pub-fail[open] summary::before { content: "▾ "; }
+  .pub-fail .fail-text { padding: 0 10px 7px 10px; }
+  /* 演示数据提示条：明确告诉用户这批种子记录不是真实发布，别被"已发布"误导。 */
+  .demo-note { padding: 8px 14px; background: var(--amber-tint); color: var(--text-body);
+    border-bottom: 1px solid var(--border); font-size: var(--fs-label); line-height: 1.7; }
   /* 渠道表空值提示：状态驱动的下一步动作，比一列破折号有用。 */
   .ch-note { max-width: 300px; line-height: 1.6; }
   /* 窄屏下 5 列挤在半屏面板里会把「未连接」拆成两行。
@@ -132,17 +141,33 @@
   function renderStats(rows, channels) {
     var pubs = [];
     rows.forEach(function (r) { (r.publications || []).forEach(function (p) { pubs.push({ r: r, p: p }); }); });
-    var okCount = pubs.filter(function (x) { return x.p.status === "published"; }).length;
+    // 只有真回链的 published 才算「成功」：种子 demo-article 假链也是 published 状态，
+    // 但别处已标注「演示回链（非真实发布）」，统计再算成功就自相矛盾。单列演示数。
+    var okCount = pubs.filter(function (x) {
+      return x.p.status === "published" && isValidUrl(x.p.published_url);
+    }).length;
+    var demoCount = pubs.filter(function (x) {
+      return x.p.status === "published" && !isValidUrl(x.p.published_url);
+    }).length;
     var connected = channels.filter(function (c) { return c.status === "connected"; }).length;
     var deltas = rows.filter(function (r) { return r.impact && r.impact.comparable === true && typeof r.impact.delta_pp === "number"; })
       .map(function (r) { return r.impact.delta_pp; });
     var avgDelta = deltas.length ? deltas.reduce(function (a, b) { return a + b; }, 0) / deltas.length : null;
     $("stats").innerHTML =
-      stat("发布记录", pubs.length, "其中成功 " + okCount + " 条") +
+      stat("发布记录", pubs.length, "真实发布 " + okCount + " 条" + (demoCount ? " · 演示 " + demoCount + " 条" : "")) +
       stat("已连接渠道", connected + " / " + channels.length, "过期与未连接不能直接发帖") +
       stat("有发布记录的文章", rows.filter(function (r) { return (r.publications || []).length; }).length, "共 " + rows.length + " 篇文章") +
       stat("发布后平均提及率变化", avgDelta === null ? "—" : (avgDelta > 0 ? "+" : "") + avgDelta.toFixed(1) + "pp",
         deltas.length ? deltas.length + " 个可比窗口" : "暂无可比窗口");
+  }
+
+  // 失败原因摘要：取冒号前的一句话定性（「账号未实名认证」「内容含比较性表述」），
+  // 让折叠态也能一眼看出为什么失败；全文仍保留在展开区，不丢信息。
+  function failSummary(reason) {
+    var s = String(reason || "").trim();
+    var cut = s.search(/[:：]/);
+    var head = cut > 0 ? s.slice(0, cut) : s;
+    return head.length > 30 ? head.slice(0, 30) + "…" : head;
   }
 
   function renderPubs(rows) {
@@ -153,7 +178,17 @@
       $("pubs").innerHTML = G.empty("还没有发布记录，可在内容工作室勾选已连接渠道发起发布");
       return;
     }
-    $("pubs").innerHTML = pubs.map(function (x) {
+    // 种子演示数据识别：文章 id 是 5555... 或存在 demo-article 假回链。
+    // 这批记录不是真实发布，顶部明确提示，避免「已发布」状态误导成真发过。
+    var isDemo = rows.some(function (r) {
+      return (r.article && /^5555/.test(r.article.id)) ||
+        (r.publications || []).some(function (p) { return p.published_url && /demo-article/i.test(p.published_url); });
+    });
+    var demoNote = isDemo
+      ? '<div class="demo-note">以下发布记录来自演示种子数据（文章 / 渠道 / 回链均为模拟）：' +
+        "「已发布」多为模拟状态，回链不可访问；真实发布请在内容工作室连接渠道后发起。</div>"
+      : "";
+    $("pubs").innerHTML = demoNote + pubs.map(function (x) {
       var p = x.p;
       return '<div class="pub-row' + (p.failure_reason ? " has-fail" : "") + '"><span class="tag">' + esc(p.platform_name || p.platform_key) + "</span>" +
         '<span class="tag ' + (p.status === "published" || p.status === "draft_saved" ? "ok" : p.status === "failed" || p.status === "blocked" ? "bad" : "warn") + '">' +
@@ -164,8 +199,9 @@
         (isValidUrl(p.published_url) ? '<a class="plain" href="' + esc(p.published_url) + '" target="_blank" rel="noreferrer">回链 →</a>'
          : p.published_url ? '<span class="muted" title="种子演示数据，不是真实发布">演示回链（非真实发布）</span>'
                          : '<span class="muted">无回链</span>') +
-        // 失败原因单独占一行：长文本塞进行内胶囊会被挤成一条读不下去的红字。
-        (p.failure_reason ? '<div class="pub-fail">失败原因：' + esc(p.failure_reason) + "</div>" : "") + "</div>";
+        // 失败原因默认折叠：摘要一行定性，点开看原文。长篇技术日志直铺会铺满整页。
+        (p.failure_reason ? '<details class="pub-fail"><summary>' + esc(failSummary(p.failure_reason)) +
+          '</summary><div class="fail-text">' + esc(p.failure_reason) + "</div></details>" : "") + "</div>";
     }).join("");
   }
 
