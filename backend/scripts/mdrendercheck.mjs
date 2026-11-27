@@ -8,6 +8,7 @@ const BASE = process.argv[2] || "http://127.0.0.1:8123";
 const PORT = Number(process.env.GEO_CDP_PORT || 9485);
 const CHROME = ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"].filter(existsSync)[0];
 const ANSWER_ID = "41717cb2-c49c-4802-b477-a463a4bf9102"; // 带 ### 标题和 ** 粗体的真采集答案
+const TABLE_ANSWER_ID = "feb97570-e61c-4209-8f06-6b1818977271"; // 带畸形 markdown 表格的真采集答案
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const chrome = spawn(CHROME, ["--headless=new", "--disable-gpu", "--no-sandbox",
   `--remote-debugging-port=${PORT}`, `--user-data-dir=${process.env.TEMP}/geo-mdrender-cdp-${Date.now()}`, "about:blank"], { stdio: "ignore" });
@@ -59,6 +60,30 @@ try {
   check(ans.rawHash === false && ans.rawStar === false, "DOM 无残留 ### / ** 标记", "");
   check(ans.textLen > 100, "正文内容没丢", "len=" + ans.textLen);
 
+  // 2b) 畸形 markdown 表格答案：| 分隔被拆成多行的表格要重组成真 <table>，无残留裸 |
+  await ensureLogin("/answer/" + TABLE_ANSWER_ID);
+  const tbl = await ev(`(function(){
+    var b=document.querySelector('.bubble.ai');
+    if(!b)return {err:'no bubble'};
+    var t=b.querySelector('table.md-table');
+    var bodyText=b.textContent;
+    return {
+      hasTable:!!t,
+      thCount:t?t.querySelectorAll('th').length:0,
+      rows:t?t.querySelectorAll('tbody tr').length:0,
+      tdCount:t?t.querySelectorAll('td').length:0,
+      firstCompany:t?t.querySelector('tbody td').textContent.slice(0,10):'',
+      rawPipe:/<div>\\s*\\|/.test(b.innerHTML),
+      hasStrong:b.querySelectorAll('strong').length>0
+    };
+  })()`);
+  check(tbl.hasTable === true, "畸形表格被渲染成真 <table>", JSON.stringify(tbl).slice(0, 100));
+  check(tbl.thCount === 3 && tbl.tdCount === 36 && tbl.rows === 12,
+    "3 列 12 行 36 单元格重组正确", `th=${tbl.thCount} td=${tbl.tdCount} rows=${tbl.rows}`);
+  check(tbl.firstCompany.indexOf("泓动") >= 0, "首行数据正确归位", tbl.firstCompany);
+  check(tbl.rawPipe === false, "DOM 无残留裸 | 标记", String(tbl.rawPipe));
+  check(tbl.hasStrong === true, "表格内 **粗体** 仍渲染", String(tbl.hasStrong));
+
   // 3) 首页助手仍正常（公共函数没弄坏）
   await ensureLogin("/");
   const asst = await ev(`(function(){
@@ -80,6 +105,14 @@ try {
       escaped:html.indexOf('&lt;script&gt;')>=0};
   })()`);
   check(xss.noScript && xss.notPwned && xss.escaped, "XSS 被转义不执行", JSON.stringify(xss));
+
+  // 4b) 表格 cell 里的 XSS 也要被转义
+  const tblXss = await ev(`(function(){
+    var html=renderMd('| h |\\n| --- |\\n| <script>window.__tblpwn=1<\\/script> |');
+    var box=document.createElement('div');box.innerHTML=html;document.body.appendChild(box);
+    return {noScript:!box.querySelector('script'),notPwned:!window.__tblpwn};
+  })()`);
+  check(tblXss.noScript && tblXss.notPwned, "表格 cell 的 XSS 被挡", JSON.stringify(tblXss));
 
   check(jsErrors.length === 0, "无 JS 异常", jsErrors.slice(0, 1).join(""));
   const failed = results.filter((x) => !x).length;

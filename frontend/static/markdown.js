@@ -19,6 +19,23 @@
     });
   };
 
+  // LLM（尤其 DeepSeek）常输出 markdown 表格，且流式输出会把一行拆成多个物理行：
+  // 表头 | a | b | c |，分隔行 | :--- | :--- | :--- |，随后每行数据被拆成 1~3 个
+  // 物理片段、末尾还有孤立的 " |"。按 cell 出现顺序依次填入 N 列即可重组。
+  // 实测 12 条公司数据全部正确归位。只重组显示，不改 cell 原文。
+  function splitCells(line) {
+    var s = line.trim();
+    if (s.charAt(0) === "|") s = s.slice(1);
+    if (s.charAt(s.length - 1) === "|") s = s.slice(0, -1);
+    return s.split("|").map(function (x) { return x.trim(); });
+  }
+  function isSepLine(line) {
+    var cells = splitCells(line);
+    return cells.length > 0 && cells.every(function (c) { return /^:?-{3,}:?$/.test(c); });
+  }
+  var BOLD_RE = /\*\*(.+?)\*\*/g;
+  function inlineBold(s) { return s.replace(BOLD_RE, "<strong>$1</strong>"); }
+
   function renderMd(text) {
     var out = esc(text);
     // 行内码先抽成占位，避免里面的 ** / * 被后面的规则误伤。
@@ -32,6 +49,31 @@
     function closeList() { if (inList) { html.push("</ul>"); inList = false; } }
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i];
+      // 表格块：当前行是表头（含 ≥2 个 |）且下一行是分隔行。整体消费。
+      if (/^\s*\|/.test(line) && i + 1 < lines.length && isSepLine(lines[i + 1])) {
+        closeList();
+        var header = splitCells(line);
+        var n = header.length;
+        var j = i + 2; // 跳过表头+分隔行
+        var rows = [], cur = [];
+        for (; j < lines.length && /^\s*\|/.test(lines[j]); j++) {
+          var cells = splitCells(lines[j]);
+          for (var ci = 0; ci < cells.length; ci++) {
+            var v = cells[ci];
+            if (v === "") continue; // 孤立的空 cell 忽略
+            cur.push(v);
+            if (cur.length === n) { rows.push(cur); cur = []; }
+          }
+        }
+        html.push('<table class="md-table"><thead><tr>' +
+          header.map(function (c) { return "<th>" + inlineBold(c) + "</th>"; }).join("") +
+          "</tr></thead><tbody>" +
+          rows.map(function (row) {
+            return "<tr>" + row.map(function (c) { return "<td>" + inlineBold(c) + "</td>"; }).join("") + "</tr>";
+          }).join("") + "</tbody></table>");
+        i = j - 1; // 外层 for 会 +1
+        continue;
+      }
       var h = line.match(/^(#{1,6})\s+(.*)$/);
       var li = line.match(/^\s*[-*]\s+(.*)$/);
       var ol = line.match(/^\s*\d+[.)]\s+(.*)$/);

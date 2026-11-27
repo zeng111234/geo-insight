@@ -52,6 +52,19 @@ class MarkdownRenderContractTest(unittest.TestCase):
         self.assertIn(".md-body h4", self.index)
         self.assertIn(".md-body h4", self.answer)
 
+    def test_table_rendering_present(self):
+        """LLM 常用表格回答（DeepSeek 会把一行拆成多段），必须有表格重组+渲染分支。"""
+        self.assertIn("function splitCells", self.md)
+        self.assertIn("function isSepLine", self.md)
+        self.assertIn('table class="md-table"', self.md)
+        self.assertIn("isSepLine(lines[i + 1])", self.md)  # 表头+分隔行检测
+
+    def test_table_css_present(self):
+        """表格样式在公共 app.css（所有页面共用），否则渲染出的表格没排版。"""
+        css = (STATIC / "app.css").read_text(encoding="utf-8")
+        self.assertIn(".md-body table.md-table", css)
+        self.assertIn(".md-body .md-table th", css)
+
 
 if __name__ == "__main__":
     unittest.main()
