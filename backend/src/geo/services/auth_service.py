@@ -1,11 +1,12 @@
-"""单用户鉴权：密码哈希 + 进程内 session。
+"""单用户鉴权：密码哈希 + 本地持久化 session。
 
 刻意不做的三件事：
 
 - **不引 PyJWT。** 无状态 token 的价值是横向扩展，而这里是单进程、单用户、双击启动。
 - **不做 RBAC。** `app_user.role` 已经在表里，但首版只有一个角色用得上；先把"谁能进来"解决。
-- **不把 session 存表。** 存在进程内 dict，重启即失效。维护一张 session 表要处理过期清理与并发，
-  对一个本地工具不划算。代价是重启后要重新登录一次，README 里写明了。
+- **不把 session 存数据库表。** 维护 session 表要处理过期清理与并发，对本地工具不划算；
+  改为落一个本地 JSON 文件（跟随数据库目录），重启后旧 cookie 仍有效——
+  用户反馈「每次更新完都要重新输密码」太麻烦。仅本机演示场景，不对外服务。
 
 密码用标准库 `hashlib.scrypt`，不引 bcrypt/argon2：scrypt 是内存硬的，对本场景足够，
 且不增加任何依赖。
@@ -15,11 +16,15 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
+import os
 import secrets
 import sqlite3
+import tempfile
 import threading
 import time
 import uuid
+from pathlib import Path
 
 from geo.settings import settings
 
@@ -31,6 +36,58 @@ KEY_LEN = 32
 # token -> {user_id, email, role, tenant_id, csrf_token, expires_at}
 _SESSIONS: dict[str, dict] = {}
 _LOCK = threading.Lock()
+
+def session_file() -> Path:
+    """会话文件：跟数据库同目录，换端口/换库都不会串会话。
+
+    每次调用都读 settings，避免模块在 GEO_DB_PATH 被测试改掉之前就固定路径——
+    那会让测试写到真实 geo.db 旁边，污染用户正在用的登录态。
+    """
+    return Path(settings.database_path).resolve().parent / "session.json"
+
+
+def _save_sessions() -> None:
+    """原子写盘。失败只警告不中断登录——文件坏了大不了退回进程内会话。"""
+    target = session_file()
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".session-", suffix=".tmp", dir=str(target.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(_SESSIONS, f, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, target)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    except OSError as e:
+        print(f"[warn] 会话持久化失败（本次登录仍有效）：{e}", flush=True)
+
+
+def _load_sessions() -> None:
+    """启动时加载；坏文件/过期项都按空处理，不让登录页崩掉。"""
+    target = session_file()
+    if not target.is_file():
+        return
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return
+        now = time.time()
+        for token, item in data.items():
+            if (isinstance(token, str) and isinstance(item, dict)
+                    and isinstance(item.get("expires_at"), (int, float))
+                    and item["expires_at"] > now):
+                _SESSIONS[token] = item
+    except (OSError, ValueError, TypeError) as e:
+        print(f"[warn] 会话文件损坏，已忽略：{e}", flush=True)
+
+
+_load_sessions()
 
 # 登录限流状态：标识 -> 最近失败时间戳列表（过期条目惰性清理）
 _LOGIN_FAILURES: dict[str, list[float]] = {}
@@ -172,6 +229,7 @@ def create_session(user: dict) -> tuple[str, int]:
             "csrf_token": secrets.token_urlsafe(32),
             "expires_at": now + ttl,
         }
+        _save_sessions()
     return token, ttl
 
 
@@ -185,6 +243,7 @@ def get_session(token: str | None) -> dict | None:
             return None
         if item["expires_at"] <= now:
             _SESSIONS.pop(token, None)
+            _save_sessions()
             return None
         return dict(item)
 
@@ -193,13 +252,17 @@ def destroy_session(token: str | None) -> bool:
     if not token:
         return False
     with _LOCK:
-        return _SESSIONS.pop(token, None) is not None
+        removed = _SESSIONS.pop(token, None) is not None
+        if removed:
+            _save_sessions()
+        return removed
 
 
 def clear_sessions() -> None:
-    """测试用：清空内存会话。"""
+    """测试用：清空内存会话，并同步清盘。"""
     with _LOCK:
         _SESSIONS.clear()
+        _save_sessions()
 
 
 # ---------------------------------------------------------------- 登录限流（FR-006）

@@ -6,6 +6,10 @@
 # 归档出来的旧库快照（geo.db.archive-2026-11-12 这种）
 geo.db.*
 
+# 持久化的登录会话，含 token/CSRF，等同登录凭证——绝不入库
+session.json
+.session-*.tmp
+
 # 导入失败报告
 import_reports/
 

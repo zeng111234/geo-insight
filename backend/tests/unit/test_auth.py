@@ -1,9 +1,11 @@
-"""密码哈希与内存 session。
+"""密码哈希与本地持久化 session。
 
 这些是安全相关的最小单元，断言要具体到"哪种坏输入必须被拒绝"，
 而不是"能登录就行"。
 """
 
+import json
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -93,6 +95,78 @@ class SessionTest(unittest.TestCase):
         second, _ = auth_service.create_session(self.user)
         self.assertNotEqual(first, second)
         self.assertGreaterEqual(len(first), 32)
+
+
+class SessionPersistenceTest(unittest.TestCase):
+    """会话跨进程重启：落盘 + 重新加载，用户不必每次更新都重登。
+
+    用临时目录隔离 session 文件，绝不碰真实 geo.db 旁的会话。
+    """
+
+    def setUp(self):
+        self._real_file = auth_service.session_file
+        self._tmp = tempfile.TemporaryDirectory()
+        self.file = Path(self._tmp.name) / "session.json"
+        auth_service.session_file = lambda: self.file
+        auth_service.clear_sessions()
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        auth_service.clear_sessions()
+        auth_service.session_file = self._real_file
+        self._tmp.cleanup()
+
+    def _simulate_restart(self):
+        """模拟服务重启：内存会话清空，再从磁盘加载。"""
+        auth_service._SESSIONS.clear()
+        auth_service._load_sessions()
+
+    def test_session_survives_restart(self):
+        token, _ = auth_service.create_session({
+            "id": "u1", "email": "a@b.c", "role": "admin", "tenant_id": "t1"
+        })
+        self.assertTrue(self.file.is_file(), "会话没落盘")
+        self._simulate_restart()
+        restored = auth_service.get_session(token)
+        self.assertIsNotNone(restored, "重启后会话丢失，用户得重新登录")
+        self.assertEqual(restored["email"], "a@b.c")
+        self.assertEqual(restored["csrf_token"],
+                         json.loads(self.file.read_text(encoding="utf-8"))[token]["csrf_token"])
+
+    def test_destroyed_session_stays_gone_after_restart(self):
+        token, _ = auth_service.create_session({
+            "id": "u1", "email": "a@b.c", "role": "admin", "tenant_id": "t1"
+        })
+        auth_service.destroy_session(token)
+        self._simulate_restart()
+        self.assertIsNone(auth_service.get_session(token), "退出登录后重启又被认回来了")
+
+    def test_corrupt_file_degrades_to_empty_not_crash(self):
+        self.file.write_text("{not json", encoding="utf-8")
+        auth_service._SESSIONS.clear()
+        auth_service._load_sessions()  # 不该抛异常
+        self.assertEqual(auth_service._SESSIONS, {})
+
+    def test_expired_session_dropped_on_load(self):
+        token, _ = auth_service.create_session({
+            "id": "u1", "email": "a@b.c", "role": "admin", "tenant_id": "t1"
+        })
+        data = json.loads(self.file.read_text(encoding="utf-8"))
+        data[token]["expires_at"] = time.time() - 1
+        self.file.write_text(json.dumps(data), encoding="utf-8")
+        self._simulate_restart()
+        self.assertIsNone(auth_service.get_session(token))
+
+    def test_session_file_ignored_by_git(self):
+        """session.json 含登录 token，等同凭证，绝不能被提交进仓库。"""
+        gitignore = (Path(PROJECT_ROOT) / ".gitignore").read_text(encoding="utf-8")
+        self.assertIn("session.json", gitignore, "会话文件没进 .gitignore")
+
+    def test_session_file_follows_database_dir(self):
+        """默认会话文件必须在数据库同目录，否则不同库的登录态会串。"""
+        real_impl = self._real_file()
+        expected = Path(settings.database_path).resolve().parent / "session.json"
+        self.assertEqual(real_impl, expected)
 
 
 class EnsureAdminOnMigratedEmptyDbTest(unittest.TestCase):
