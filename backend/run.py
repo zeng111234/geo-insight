@@ -66,7 +66,9 @@ def ensure_data(reset: bool) -> str:
     # seed() 自身会清空演示表再写入，所以 --reset 不需要删文件；
     # 删文件在 Windows 上会因另一个进程持有 geo.db 而失败。
     if reset:
-        seed()
+        # 演示库不写假的发布记录（demo-article 假回链 + 模拟失败日志）——
+        # 用户反馈这些假数据让任务发布页「起不到作用」；测试夹具仍由 seed() 默认保留。
+        seed(include_demo_publications=False)
         return f"已重建演示数据：{_summary()}"
 
     current = counts()
@@ -74,7 +76,7 @@ def ensure_data(reset: bool) -> str:
     # 答案可能因为还没导入而暂时为空，那不该把整库重灌一遍。
     if current and current[0] > 0:
         return f"沿用已有数据：{_summary()}；要重建请加 --reset"
-    seed()
+    seed(include_demo_publications=False)
     return f"首次启动，已写入演示数据：{_summary()}"
 
 

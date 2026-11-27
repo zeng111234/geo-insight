@@ -1,7 +1,8 @@
-// 发布页演示数据展示 E2E：假回链不计入「成功」、演示提示条、失败原因默认折叠可展开。
-// 用户反馈任务发布页「很多失败日志和假数据」——种子 demo 记录的 published 假回链
-// 曾让统计卡片显示「其中成功 4 条」，与别处「演示回链非真实发布」自相矛盾；
-// 5 条长篇技术失败原因（draft.json/images/服务重启）直铺红字铺满整页。
+// 发布页假数据清除 E2E：demo 种子 publication 清空后，页面显示诚实的空状态。
+// 背景：用户反馈发布页「很多失败日志和假数据，起不到作用」——4 条 demo-article
+// 假回链 + 5 条模拟失败日志。上一轮做展示层标注/折叠，用户仍觉得没用，选择
+// 「清掉假数据显空状态」：geo.db 里 9 条 demo publication 物理删除（seed.py
+// 的假数据保留作集成测试夹具，不动）。本脚本守清除后的页面状态。
 // 用法：先起服务，再 node backend/scripts/pubdemocheck.mjs
 // 换端口：GEO_BASE=http://127.0.0.1:8134 node backend/scripts/pubdemocheck.mjs
 import { spawn } from "node:child_process";
@@ -9,7 +10,7 @@ import { existsSync } from "node:fs";
 const BASE = process.env.GEO_BASE || "http://127.0.0.1:8123";
 const PORT = Number(process.env.GEO_CDP_PORT || 9512);
 const EMAIL = process.env.GEO_EMAIL || "demo@example.com";
-const PASSWORD = process.env.GEO_PASSWORD || "geo-demo-2026";
+const PASSWORD = process.env.GEO_PASSWORD || "admin123";
 const CHROME = ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
   "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"].filter(existsSync)[0];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -60,7 +61,19 @@ try {
   }
   check(await evaluate(`location.pathname`) === "/publish", "进入发布页", await evaluate(`location.pathname`));
 
-  // 选辽征主对象（种子发布记录所在对象）
+  // 浏览器内 fetch 读数据（带 cookie），不用 Node fetch（项目 E2E 规则）
+  const pubCount = await evaluate(`(async function(){
+    var s=document.querySelector('#tracker');
+    var o=[...s.options].find(function(x){return x.text.indexOf('辽征律师事务所')>=0;});
+    var tid=o?o.value:s.value;
+    var r=await fetch('/v1/trackers/'+tid+'/articles'); var d=await r.json();
+    var arts=d.items||[];
+    var ds=await Promise.all(arts.map(function(a){return fetch('/v1/articles/'+a.id).then(function(x){return x.json()}).catch(function(){return null});}));
+    return ds.reduce(function(n,x){return n+((x&&x.publications)||[]).length;},0);
+  })()`);
+  check(pubCount === 0, "接口层 demo 发布记录已清空", String(pubCount));
+
+  // 选辽征主对象看页面渲染
   await evaluate(`(function(){
     var s=document.querySelector('#tracker');
     var opt=[...s.options].find(function(o){return o.text.indexOf('辽征律师事务所')>=0;});
@@ -69,52 +82,29 @@ try {
   })()`);
   await sleep(2200);
 
-  const rows = await evaluate(`Array.from(document.querySelectorAll('.pub-row')).map(function(r){
-    var a=r.querySelector('a.plain[href]');
-    var det=r.querySelector('details.pub-fail');
-    return { text:r.innerText.replace(/\\n/g,' '), href:a?a.getAttribute('href'):null,
-      hasDetails:!!det, detailOpen:det?det.open:null,
-      summary:det?det.querySelector('summary')?.textContent.trim():null,
-      fullText:det?det.querySelector('.fail-text')?.textContent.trim():null };
-  })`);
-  check(rows.length >= 9, "发布记录渲染出来", String(rows.length));
+  // 1) 发布记录区空状态 + 引导文案
+  const pubMeta = await evaluate(`document.querySelector('#pubMeta')?.textContent || ''`);
+  const pubsText = await evaluate(`document.querySelector('#pubs')?.innerText || ''`);
+  check(/^0 条/.test(pubMeta), "发布记录计数为 0", pubMeta);
+  check(/还没有发布记录/.test(pubsText) && /内容工作室/.test(pubsText), "发布记录区显空状态+引导", pubsText.slice(0, 50));
 
-  // 1) 统计卡片：假回链不计成功，单列演示
+  // 2) 统计卡片诚实：全 0 / —，无假"成功"
   const stats = await evaluate(`document.querySelector('#stats').innerText.replace(/\\n/g,' ')`);
-  check(/真实发布 0 条/.test(stats), "假回链不计入真实发布成功", stats.slice(0, 90));
-  check(/演示 4 条/.test(stats), "假回链单列为演示数", "");
-  check(!/成功 4 条/.test(stats), "不再显示自相矛盾的「成功 4 条」", "");
+  check(/发布记录 0 /.test(stats), "统计发布记录 0", stats.slice(0, 70));
+  check(/真实发布 0 条/.test(stats), "真实发布 0 条", "");
+  check(/—/.test(stats) && /暂无可比窗口/.test(stats), "提及率变化显「—」无假对比", "");
+  check(!/演示 \d/.test(stats), "不再显示演示假数据计数", "");
 
-  // 2) 演示提示条
-  const demoNote = await evaluate(`document.querySelector('.demo-note')?.textContent || ''`);
-  check(/演示种子数据/.test(demoNote), "顶部有演示数据提示条", demoNote.slice(0, 60));
+  // 3) 效果对比区空状态
+  const impMeta = await evaluate(`document.querySelector('#impMeta')?.textContent || ''`);
+  const impText = await evaluate(`document.querySelector('#impact')?.innerText || ''`);
+  check(/0 篇有对比/.test(impMeta), "效果对比计数 0", impMeta);
+  check(/还没有可对比的发布效果/.test(impText), "效果对比区显空状态", impText.slice(0, 40));
 
-  // 3) 失败原因默认折叠：details 存在但未 open，摘要是定性词，全文在 DOM 里
-  const withFail = rows.filter((r) => r.hasDetails);
-  const hasDetails = withFail.length >= 5;
-  check(hasDetails, "失败原因渲染为可折叠 details", String(withFail.length));
-  // 空集合上 every 恒 true 会造成假阳性——每条都先卡 hasDetails，避免变异时误 PASS。
-  check(hasDetails && withFail.every((r) => r.detailOpen === false), "失败原因默认折叠（未展开）",
-    String(withFail.filter((r) => r.detailOpen).length) + " 条误展开");
-  const hasSummary = hasDetails && withFail.every((r) => r.summary && r.summary.length > 0 && r.summary.length < 40);
-  check(hasSummary, "折叠摘要是一行定性词", withFail[0] ? withFail[0].summary : "none");
-  // 短失败原因（无冒号且 <30 字）摘要即全文，属正常；长原因摘要是定性词、全文包含它。
-  const fullKept = hasDetails && withFail.every((r) => r.fullText && r.fullText.length >= r.summary.length &&
-    r.fullText.indexOf(r.summary) >= 0);
-  check(fullKept, "失败全文保留在展开区（不丢信息）", "");
-
-  // 4) 点开一条 details 能展开看全文
-  const opened = await evaluate(`(function(){
-    var det=document.querySelector('details.pub-fail');
-    if(!det)return null;
-    det.querySelector('summary').click(); return det.open;
-  })()`);
-  check(opened === true, "点摘要能展开看全文", String(opened));
-
-  // 5) 假链仍不可点（回归 publinkcheck 口径）
-  const fakeClickable = rows.filter((r) => r.href && /demo-article/i.test(r.href));
-  check(fakeClickable.length === 0, "demo 假链仍不可点", String(fakeClickable.length));
-
+  // 4) 无残留假数据痕迹
+  const body = await evaluate(`document.body.innerText`);
+  check((body.match(/失败原因/g) || []).length === 0, "无失败日志残留", "");
+  check(!/demo-article|演示回链/.test(body), "无假回链/演示标注残留", "");
   check(errors.length === 0, "全程无 JS 异常", errors.join("; ").slice(0, 120));
   const failed = results.filter((x) => !x).length;
   console.log(failed === 0 ? "\nALL PUB DEMO CHECKS PASSED" : `\n${failed} FAILED`);

@@ -212,7 +212,9 @@ def insert_answer(
     return answer_id
 
 
-def seed() -> dict:
+def seed(include_demo_publications: bool = True) -> dict:
+    """建演示库。include_demo_publications 默认 True 保留集成测试的发布效果夹具；
+    交付演示库（run.py 启动/--reset）传 False，不写入假的发布记录与失败日志。"""
     db.init_db()
     # sqlite3 的 with 只提交事务不关连接，这里显式关闭，避免测试与 --reset 泄漏句柄。
     with closing(db.connect()) as conn:
@@ -383,7 +385,7 @@ def seed() -> dict:
 
         conn.commit()
         seed_rich_period(conn)
-        seed_studio(conn)
+        seed_studio(conn, include_demo_publications=include_demo_publications)
         seed_alt_tracker(conn)
         seed_catalog_trackers(conn)
         conn.commit()
@@ -710,8 +712,9 @@ def seed_rich_period(conn) -> dict:
     return stats
 
 
-def seed_studio(conn) -> None:
-    """内容工作室演示数据：3 篇文章、7 个渠道、2 条已完成发布记录。"""
+def seed_studio(conn, include_demo_publications: bool = True) -> None:
+    """内容工作室演示数据：文章、渠道、发布记录。include_demo_publications=False
+    时不写假的 publication（demo-article 假回链 + 模拟失败日志），供交付演示库使用。"""
     now = "2026-11-03T09:00:00+08:00"
 
     for cid, key, name, account, status, mode in CHANNELS:
@@ -810,23 +813,24 @@ def seed_studio(conn) -> None:
             (uid(), aid, claim, verdict, ref, i),
         )
 
-    conn.execute(
-        """INSERT INTO publication(id, article_id, channel_id, status, published_url, published_at, created_at)
-           VALUES (?, ?, ?, 'published', ?, ?, ?)""",
-        (uid(), ART_PUBLISHED, CHANNELS[0][0], "https://mp.weixin.qq.com/s/demo-article-1", PUBLISHED_AT, PUBLISHED_AT),
-    )
-    conn.execute(
-        """INSERT INTO publication(id, article_id, channel_id, status, published_url, published_at, created_at)
-           VALUES (?, ?, ?, 'published', ?, ?, ?)""",
-        (
-            uid(),
-            ART_PUBLISHED,
-            CHANNELS[1][0],
-            "https://zhuanlan.zhihu.com/p/demo-article-1",
-            "2026-11-04T10:05:00+08:00",
-            "2026-11-04T10:05:00+08:00",
-        ),
-    )
+    if include_demo_publications:
+        conn.execute(
+            """INSERT INTO publication(id, article_id, channel_id, status, published_url, published_at, created_at)
+               VALUES (?, ?, ?, 'published', ?, ?, ?)""",
+            (uid(), ART_PUBLISHED, CHANNELS[0][0], "https://mp.weixin.qq.com/s/demo-article-1", PUBLISHED_AT, PUBLISHED_AT),
+        )
+        conn.execute(
+            """INSERT INTO publication(id, article_id, channel_id, status, published_url, published_at, created_at)
+               VALUES (?, ?, ?, 'published', ?, ?, ?)""",
+            (
+                uid(),
+                ART_PUBLISHED,
+                CHANNELS[1][0],
+                "https://zhuanlan.zhihu.com/p/demo-article-1",
+                "2026-11-04T10:05:00+08:00",
+                "2026-11-04T10:05:00+08:00",
+            ),
+        )
 
     # 富周期追加的 5 篇：让 /tasks 看板三列、/publish 发布记录与效果都有足够行数。
     more_articles = [
@@ -935,17 +939,18 @@ def seed_studio(conn) -> None:
             (uid(), aid, claim, verdict, ref, 100 + i),
         )
 
-    for pub in [
-        (ART_PUB2, CHANNELS[1][0], "published", "https://zhuanlan.zhihu.com/p/demo-article-2", "2026-11-12T10:00:00+08:00", None),
-        (ART_PUB3, CHANNELS[0][0], "published", "https://mp.weixin.qq.com/s/demo-article-3", "2026-11-18T10:00:00+08:00", None),
-        (ART_PUBFAIL, CHANNELS[1][0], "failed", None, None, "内容含「全网最便宜」类比较性表述，渠道审核未通过"),
-        (ART_QUEUED, CHANNELS[0][0], "queued", None, None, None),
-    ]:
-        conn.execute(
-            """INSERT INTO publication(id, article_id, channel_id, status, published_url, published_at, created_at, failure_reason)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (uid(), pub[0], pub[1], pub[2], pub[3], pub[4], pub[4] or "2026-11-25T10:00:00+08:00", pub[5]),
-        )
+    if include_demo_publications:
+        for pub in [
+            (ART_PUB2, CHANNELS[1][0], "published", "https://zhuanlan.zhihu.com/p/demo-article-2", "2026-11-12T10:00:00+08:00", None),
+            (ART_PUB3, CHANNELS[0][0], "published", "https://mp.weixin.qq.com/s/demo-article-3", "2026-11-18T10:00:00+08:00", None),
+            (ART_PUBFAIL, CHANNELS[1][0], "failed", None, None, "内容含「全网最便宜」类比较性表述，渠道审核未通过"),
+            (ART_QUEUED, CHANNELS[0][0], "queued", None, None, None),
+        ]:
+            conn.execute(
+                """INSERT INTO publication(id, article_id, channel_id, status, published_url, published_at, created_at, failure_reason)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (uid(), pub[0], pub[1], pub[2], pub[3], pub[4], pub[4] or "2026-11-25T10:00:00+08:00", pub[5]),
+            )
 
 
 # ---------------------------------------------------------------------------
