@@ -64,8 +64,10 @@ class AssistantMarkdownContractTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.html = INDEX.read_text(encoding="utf-8")
-        # renderMd 已抽到公共 markdown.js（答案详情页也要用），不再内联在 index.html。
+        # renderMd 已抽到公共 markdown.js（答案详情页也要用），不再内联在 index.html；
+        # 助手气泡的组装逻辑又抽到 assistant-ui.js，首页与全站顶栏共用同一份。
         cls.md = (STATIC / "markdown.js").read_text(encoding="utf-8")
+        cls.ui = (STATIC / "assistant-ui.js").read_text(encoding="utf-8")
 
     def test_render_md_exists_and_escapes_first(self):
         """公共 renderMd 先 esc 转义再替换——XSS 防线的顺序不能反。"""
@@ -74,11 +76,12 @@ class AssistantMarkdownContractTest(unittest.TestCase):
 
     def test_assistant_reply_uses_render_md(self):
         """助手正文走 renderMd，不能退回裸 esc(m.text)。"""
-        self.assertIn('m.role === "assistant" ? renderMd(m.text) : esc(m.text)', self.html)
+        self.assertIn('m.role === "assistant" ? renderBody(m.text) : esc(m.text)', self.ui)
+        self.assertIn("window.renderMd", self.ui, "renderBody 必须真的转给公共 renderMd")
 
     def test_user_input_still_plain_esc(self):
         """用户自己的输入仍按纯文本转义，不当 markdown 解释。"""
-        self.assertIn(": esc(m.text);", self.html)
+        self.assertIn(": esc(m.text);", self.ui)
 
     def test_markdown_subset_present(self):
         """标题/列表/粗体/行内码四类替换规则都在公共文件里。"""

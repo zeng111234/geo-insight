@@ -165,7 +165,14 @@ def inject_footer(html: str) -> str:
 # A3 壳（决策 009）：全局积分徽章 + AI 助手按钮，由一段公共脚本注入。
 # 只在服务端出餐口插一次，15 个页面的 top 栏 HTML 一个字都不动。
 # 打印/详情页排除——那些页要的是干净的可打印视图，不该有交互按钮。
-GLOBAL_BAR_SCRIPT = '<script src="/static/global-bar.js" defer></script>'
+# 共享助手实现先于顶栏脚本加载：logo 单一数据源、markdown 渲染、对话 UI 各一份，
+# 没引入 app.js 的页面（studio/settings/site 等）也能直接用真助手。
+GLOBAL_BAR_SCRIPT = (
+    '<script src="/static/model-logos.js" defer></script>'
+    '<script src="/static/markdown.js" defer></script>'
+    '<script src="/static/assistant-ui.js" defer></script>'
+    '<script src="/static/global-bar.js" defer></script>'
+)
 NO_GLOBAL_BAR = {"report.html", "pilot.html", "answer.html"}
 
 

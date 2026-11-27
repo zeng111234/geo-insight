@@ -1,11 +1,10 @@
 /*
- * A3 壳（决策 009，2026-11-26）：全局积分徽章 + AI 助手按钮。
+ * 全站顶栏：真实积分徽章 + AI 助手入口（2026-11-27 收口）。
  *
  * 诚实边界：余额只从 /v1/credits 真账本读，失败显示「—」不编数字；
- * AI 助手抽屉明写「需 key，未接入」——指的是助手对话本身没接，没有表单、没有假分析。
- * 2026-11-27 纠偏：AI 写稿已在内容工作室真接（DeepSeek key 可用），抽屉不能再笼统宣称
- * 整体 AI 都不可用把用户误导走。这里只承认对话未接，并指路真正可用的写稿入口。
- * button 是死的，但话必须真——两边都不能说谎。
+ * AI 助手不再是「需 key 未接入」的空壳——DeepSeek key 已配，对话真调后端，
+ * 与首页共用 assistant-ui.js 单一实现，明码每次扣 3 分，失败显式报错。
+ * 首页自己已有 #assistantBtn，这里不再注入重复按钮，避免两个抽屉互相打架。
  *
  * 由 nav.render_page 在服务端统一注入，各页 top 栏 HTML 不动。
  * 打印/详情页（report/pilot/answer）不注入本脚本。
@@ -45,18 +44,10 @@
     drawer.id = "aiDrawer";
     drawer.setAttribute("aria-hidden", "true");
     drawer.innerHTML =
-      '<header><div><h3>AI 助手</h3><div class="sub">接入状态</div></div>' +
+      '<header><div><h3>AI 助手</h3><div class="sub">真实数据快照 · DeepSeek</div></div>' +
       '<span class="spacer"></span>' +
       '<button type="button" class="ghost small" id="aiDrawerClose">关闭</button></header>' +
-      '<div class="drawer-body">' +
-      '<p><b>助手对话：需 key，未接入。</b></p>' +
-      '<p class="muted">这个助手只会说明接入状态，不做对话问答、不代写内容、' +
-      '不会扣分，也不会假装分析——积分账本是真账本。</p>' +
-      '<p class="muted"><b>AI 写稿已经能用：</b>到「内容工作室」点新建文章，' +
-      '面板里那个带 ✦ 的 AI 按钮会真调 DeepSeek 写出初稿（key 已在本机配置），' +
-      '生成后必须人工核对事实再发布。</p>' +
-      '<p class="muted">积分余额可在右上角徽章查看，点开是真实流水。</p>' +
-      "</div>";
+      '<div class="drawer-body" id="aiAssistantBody"></div>';
     document.body.appendChild(scrim);
     document.body.appendChild(drawer);
 
@@ -70,11 +61,26 @@
     document.addEventListener("keydown", function (e) {
       if (e.key === "Escape" && drawer.classList.contains("show")) close();
     });
+    var ui = null;
     return {
       open: function () {
         drawer.classList.add("show");
         drawer.setAttribute("aria-hidden", "false");
         scrim.classList.add("show");
+        // 共享 UI 由导航在 global-bar.js 之前注入；缺失时显式报错，不造空壳。
+        if (!window.GEOAssistantUI) {
+          document.getElementById("aiAssistantBody").innerHTML =
+            '<div class="notice error">助手脚本未加载，请刷新页面重试。</div>';
+          return;
+        }
+        if (!ui) {
+          ui = window.GEOAssistantUI.create({
+            container: document.getElementById("aiAssistantBody"),
+            notify: function (msg) { window.alert(msg); }
+          });
+        } else {
+          ui.render();
+        }
       }
     };
   }
@@ -138,13 +144,25 @@
         });
     }
 
+    // 助手回答后后端已落账，这里只更新显示，不重算余额。
+    // 工作室等页面自带 #creditBalance，其余页面用全局徽章；两者都要能刷新。
+    document.addEventListener("geo:credits-changed", function (e) {
+      var balance = (e.detail || {}).balance;
+      if (typeof balance !== "number") return;
+      var el = document.getElementById("creditBalance") || document.getElementById("globalCreditBalance");
+      if (el) el.textContent = balance + " 分";
+    });
+
+    // 首页已有 #assistantBtn 与自己的抽屉，不重复注入第二个入口。
+    if (document.getElementById("assistantBtn")) return;
+
     var ai = buildDrawer();
     var btn = document.createElement("button");
     btn.type = "button";
     btn.className = "ghost small global-ai-btn no-print";
     btn.id = "globalAiButton";
     btn.textContent = "AI 助手";
-    btn.title = "查看接入状态（当前未接入）";
+    btn.title = "基于系统真实数据回答（每次扣 3 分）";
     btn.addEventListener("click", ai.open);
     header.appendChild(btn);
   }

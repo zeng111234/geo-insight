@@ -475,23 +475,38 @@ class E2EScriptAuthContractTest(unittest.TestCase):
 
 
 class AssistantDrawerHonestyContractTest(unittest.TestCase):
-    """助手抽屉文案：助手对话未接是真的，但不能笼统说「AI 能力未接入」。
+    """助手抽屉：DeepSeek key 已配，对话必须真接，空壳文案不许回来。
 
-    2026-11-27：DeepSeek key 已配、工作室 AI 写稿已真接，抽屉还说
-    「内容成稿由人工完成」「AI 能力尚未接入」是反向说假话。
+    2026-11-27 修正：此前顶栏抽屉写「助手对话需 key 未接入」，与
+    /v1/assistant/ask 真调 DeepSeek 的事实矛盾，用户据此判断「key 白给了」。
+    现在首页与全站顶栏共用 assistant-ui.js 一份实现。
     """
 
-    def test_drawer_distinguishes_chat_from_writing(self):
+    def test_global_drawer_mounts_real_assistant(self):
         js = (PROJECT_ROOT / "frontend" / "static" / "global-bar.js").read_text(encoding="utf-8")
-        # 助手对话未接入：守住诚实底线（旧断言不能破）
-        self.assertIn("需 key", js)
-        self.assertIn("未接入", js)
-        self.assertIn("助手对话", js, "没说明未接入的是对话本身")
-        # AI 写稿已真接：必须指路，不能误导用户以为整个系统没 AI
-        self.assertIn("AI 写稿已经能用", js, "没指出 AI 写稿可用")
-        self.assertIn("内容工作室", js, "没指路到真正可用的入口")
-        # 不能再笼统说 AI 能力整体未接入
-        self.assertNotIn("AI 能力尚未接入", js, "过时表述还在")
+        self.assertIn("GEOAssistantUI.create", js, "顶栏没挂真助手")
+        self.assertIn("globalAiButton", js, "顶栏助手入口丢了")
+        self.assertNotIn("需 key，未接入", js, "空壳文案回退了")
+        self.assertNotIn("查看接入状态（当前未接入）", js, "按钮还在自称未接入")
+
+    def test_shared_assistant_keeps_contract(self):
+        ui = (PROJECT_ROOT / "frontend" / "static" / "assistant-ui.js").read_text(encoding="utf-8")
+        self.assertIn("/assistant/ask", ui, "没调真助手接口")
+        self.assertIn("X-CSRF-Token", ui, "写请求缺 CSRF")
+        self.assertIn("真实数据快照", ui)
+        self.assertIn("DeepSeek", ui)
+        self.assertIn("扣 3 分", ui, "没明码标价")
+        self.assertIn("UIModelLogos.LOGO.deepseek", ui, "头像没走官方 logo 单一数据源")
+
+    def test_nav_injects_shared_scripts_before_global_bar(self):
+        nav = (PROJECT_ROOT / "backend" / "src" / "geo" / "api" / "nav.py").read_text(encoding="utf-8")
+        self.assertLess(
+            nav.index('/static/assistant-ui.js'),
+            nav.index('/static/global-bar.js'),
+            "共享脚本必须在顶栏脚本前加载",
+        )
+        self.assertIn('/static/model-logos.js', nav)
+        self.assertIn('/static/markdown.js', nav)
 
 
 class E2EAuthAdaptationContractTest(unittest.TestCase):
@@ -627,18 +642,20 @@ class ServiceLedgerContractTest(unittest.TestCase):
         self.assertIn('$("importText").value', html, "没填进现有导入框")
 
     def test_ai_assistant_entry_contract(self):
-        """E4 助手：工作台有入口、抽屉明示真实数据/真调/扣分，失败冲正在 service 层。"""
+        """E4 助手：工作台有入口，交互与诚实文案在共享 UI，失败冲正在 service 层。"""
         html = (PROJECT_ROOT / "frontend" / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn('id="assistantBtn"', html, "工作台缺助手入口")
-        self.assertIn('GEO.post("/assistant/ask"', html, "助手没调真实接口")
-        self.assertIn("真实数据快照", html, "没明示数据来自真实快照")
-        self.assertIn("DeepSeek", html, "没明示真调 LLM")
-        self.assertIn("扣 3 分", html, "没明示扣分成本")
+        self.assertIn("GEOAssistantUI.create", html, "首页没接共享助手实现")
+        ui = (PROJECT_ROOT / "frontend" / "static" / "assistant-ui.js").read_text(encoding="utf-8")
+        self.assertIn('"/assistant/ask"', ui, "助手没调真实接口")
+        self.assertIn("真实数据快照", ui, "没明示数据来自真实快照")
+        self.assertIn("DeepSeek", ui, "没明示真调 LLM")
+        self.assertIn("扣 3 分", ui, "没明示扣分成本")
         # 助手气泡用 DeepSeek 官方 logo（从单一数据源取，不内联 path）
-        self.assertIn("window.UIModelLogos.LOGO.deepseek", html, "助手气泡没用官方 logo 单一数据源")
-        self.assertIn("asst-av", html, "助手头像容器缺失")
-        self.assertIn("AI 助手 · DeepSeek", html, "助手身份没标明 DeepSeek")
-        self.assertNotIn("M23.748", html, "助手不该内联 logo path，应从 model-logos.js 取")
+        self.assertIn("UIModelLogos.LOGO.deepseek", ui, "助手气泡没用官方 logo 单一数据源")
+        self.assertIn("asst-av", ui, "助手头像容器缺失")
+        self.assertIn("AI 助手 · DeepSeek", ui, "助手身份没标明 DeepSeek")
+        self.assertNotIn("M23.748", ui, "助手不该内联 logo path，应从 model-logos.js 取")
         billing = (PROJECT_ROOT / "backend" / "src" / "geo" / "services" / "assistant_billing_service.py").read_text(encoding="utf-8")
         self.assertIn("conn.commit()", billing, "计费必须提交，否则流水回滚")
         self.assertIn("REVERSAL", billing, "失败必须冲正")
