@@ -710,5 +710,28 @@ class ModelLogoContractTest(unittest.TestCase):
             self.assertLess(logo_pos, app_pos, "%s 必须在 app.js 之前加载 model-logos.js" % page.name)
 
 
+class MultiChannelAccountContractTest(unittest.TestCase):
+    """同平台多发布账号：接口+界面+诚实边界（共用登录态，不假装独立）。"""
+
+    def test_backend_create_delete_guards(self):
+        repo = (PROJECT_ROOT / "backend" / "src" / "geo" / "repositories" / "sqlite_repository.py").read_text(encoding="utf-8")
+        self.assertIn("def create_channel(", repo, "缺创建账号仓库函数")
+        self.assertIn("def delete_channel(", repo, "缺删除账号仓库函数")
+        self.assertIn("channel_has_publications", repo, "删除必须查发布记录，保住归因链")
+        app = (PROJECT_ROOT / "backend" / "src" / "geo" / "api" / "app.py").read_text(encoding="utf-8")
+        self.assertIn("async def create_channel(", app, "缺创建账号接口")
+        self.assertIn("async def delete_channel(", app, "缺删除账号接口")
+        self.assertIn('Route(f"{settings.api_prefix}/channels", create_channel, methods=["POST"])',
+                      app, "创建接口没注册")
+
+    def test_frontend_add_ui_and_honest_boundary(self):
+        html = (PROJECT_ROOT / "frontend" / "static" / "studio.html").read_text(encoding="utf-8")
+        self.assertIn('id="addAccountBtn"', html, "缺添加账号按钮")
+        self.assertIn("addChannelAccount", html, "添加账号没绑事件")
+        self.assertIn("data-del=", html, "缺删除账号入口")
+        # 诚实边界：必须写明同平台共用登录态，不能让用户以为每个账号独立登录
+        self.assertIn("同一平台账号共用本机浏览器登录态", html, "没讲清共用登录态的边界")
+
+
 if __name__ == "__main__":
     unittest.main()

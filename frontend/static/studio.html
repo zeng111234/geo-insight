@@ -177,6 +177,14 @@
   .panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); margin-top: 14px; box-shadow: var(--shadow); }
   .panel > h2 { font-size: 12.5px; margin: 0; padding: 11px 14px; border-bottom: 1px solid var(--border); color: var(--text-strong); font-weight: 600; }
   .panel .body { padding: 13px 14px; }
+  .channel-add { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:10px;
+    padding:9px 11px; border:1px dashed var(--border); border-radius:8px; background:var(--subtle); }
+  .channel-add select, .channel-add input { padding:5px 9px; border:1px solid var(--border);
+    border-radius:6px; background:var(--panel); color:var(--text-body); font-size:var(--fs-meta); }
+  .channel-add input { flex:1 1 180px; min-width:140px; }
+  .channel .acct { color:var(--accent-ink); font-weight:600; }
+  .channel .del { border:none; background:none; color:var(--muted); cursor:pointer; font-size:var(--fs-label); padding:2px 5px; }
+  .channel .del:hover { color:var(--red-ink); }
   .channels { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 9px; }
   .channel { display: flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; background: var(--subtle); }
   .channel .name { font-weight: 500; color: var(--text-strong); }
@@ -309,12 +317,17 @@ if (location.protocol === "file:") {
       <section class="panel">
         <h2>发布通道 <span class="tag" style="margin-left:6px">真实发布 · 浏览器自动化</span></h2>
         <div class="body">
+          <div class="channel-add">
+            <select id="addAccountPlatform" aria-label="选择平台"></select>
+            <input id="addAccountName" type="text" placeholder="账号名（如 企业号 / 个人号）" maxlength="80" />
+            <button id="addAccountBtn">＋ 添加账号</button>
+          </div>
           <div class="channels" id="channels"></div>
           <div style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap">
             <button id="publishBtn" class="primary">一键发布到已选渠道</button>
             <span class="hint" id="publishState" style="color:var(--muted);font-size:var(--fs-label)"></span>
           </div>
-          <div class="notice" style="margin-top:10px">「连接」会打开浏览器窗口扫码登录（登录态保存在本机）；「检测」会开一次无头浏览器验证登录是否还有效（约 10-15 秒）。发布走真实浏览器自动化，结果如实记录，失败会写明原因。</div>
+          <div class="notice" style="margin-top:10px">同一平台可登记多个账号（如企业号/个人号），发布时分别勾选。注意：<b>同一平台账号共用本机浏览器登录态</b>——检测到的是该平台当前登录身份，不是每个账号各自独立；真正的一号一登录态需后续接发布器。「连接」会打开浏览器窗口扫码；「检测」开一次无头浏览器验证登录（约 10-15 秒）。发布如实记录，失败写明原因。</div>
         </div>
       </section>
 
@@ -625,7 +638,20 @@ function channelSub(c) {
   return bits.join(" · ") || "未绑定账号";
 }
 
+function renderChannelPlatformOptions() {
+  // 平台下拉：从已有账号去重（seed 过的平台），不另建平台清单，避免两张皮
+  const sel = $("addAccountPlatform");
+  if (!sel) return;
+  const seen = new Map();
+  state.channels.forEach((c) => { if (!seen.has(c.platform_key)) seen.set(c.platform_key, c.platform_name); });
+  const keep = sel.value;
+  sel.innerHTML = Array.from(seen, ([key, name]) =>
+    '<option value="' + esc(key) + '">' + esc(name) + "</option>").join("");
+  if (keep && seen.has(keep)) sel.value = keep;
+}
+
 function renderChannels() {
+  renderChannelPlatformOptions();
   $("channels").innerHTML = state.channels.map((c) => {
     const connected = c.status === "connected";
     const checked = state.selected.has(c.id) ? " checked" : "";
@@ -638,9 +664,13 @@ function renderChannels() {
         actions.push('<button data-connect="' + c.id + '">连接</button>');
       }
     }
+    actions.push('<button class="del" data-del="' + c.id + '" title="删除该账号" aria-label="删除账号">×</button>');
+    const acct = c.account_name
+      ? '<div class="acct">' + esc(c.account_name) + "</div>"
+      : "";
     return '<div class="channel">' +
       '<input type="checkbox" data-id="' + c.id + '"' + checked + (connected ? "" : " disabled") + " />" +
-      '<div><div class="name">' + esc(c.platform_name) + "</div>" +
+      '<div><div class="name">' + esc(c.platform_name) + "</div>" + acct +
       '<div style="color:var(--muted);font-size: var(--fs-caption)">' + channelSub(c) + "</div></div>" +
       '<div class="actions">' + actions.join("") + "</div></div>";
   }).join("");
@@ -657,6 +687,32 @@ function renderChannels() {
   $("channels").querySelectorAll("[data-check]").forEach((el) => {
     el.addEventListener("click", () => checkChannel(el.dataset.check, el));
   });
+  $("channels").querySelectorAll("[data-del]").forEach((el) => {
+    el.addEventListener("click", () => deleteChannelAccount(el.dataset.del));
+  });
+}
+
+async function addChannelAccount() {
+  const key = $("addAccountPlatform").value;
+  const name = $("addAccountName").value.trim();
+  if (!key) { toast("先选平台", "warn"); return; }
+  try {
+    await api("/channels", { method: "POST", body: JSON.stringify({ platform_key: key, account_name: name }) });
+    $("addAccountName").value = "";
+    toast("账号已添加，请单独连接/检测", "ok");
+    await loadChannels();
+  } catch (e) { toast("添加失败：" + e.message, "error"); }
+}
+
+async function deleteChannelAccount(id) {
+  const ch = state.channels.find((c) => c.id === id);
+  if (!window.confirm("删除账号「" + ((ch && ch.account_name) || (ch && ch.platform_name) || id) + "」？")) return;
+  try {
+    await api("/channels/" + id, { method: "DELETE" });
+    state.selected.delete(id);
+    toast("账号已删除", "ok");
+    await loadChannels();
+  } catch (e) { toast("删除失败：" + e.message, "error"); }
 }
 
 async function connectChannel(id, btn) {
@@ -1011,6 +1067,10 @@ async function openNew(preferred) {
   $("newTitle").focus();
 }
 
+$("addAccountBtn").addEventListener("click", addChannelAccount);
+$("addAccountName").addEventListener("keydown", function (e) {
+  if (e.key === "Enter") { e.preventDefault(); addChannelAccount(); }
+});
 $("newArticle").addEventListener("click", function () { openNew(); });
 $("cancelNew").addEventListener("click", function () { $("newPanel").style.display = "none"; });
 $("createArticle").addEventListener("click", async function () {

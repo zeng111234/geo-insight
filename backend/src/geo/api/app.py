@@ -812,6 +812,56 @@ async def list_channels(request: Request):
         conn.close()
 
 
+async def create_channel(request: Request):
+    """在同一平台下新增一个发布账号（支持多账号登记）。
+
+    诚实边界：同平台账号共用浏览器登录态（profile 按平台共享），新增账号只是
+    一条独立记录、需单独连接；account_name 用于区分（如「企业号」「个人号」）。
+    平台必须已在库里存在（复用其 platform_name），不接受任意 platform_key。
+    """
+    payload = await _json_body(request)
+    if isinstance(payload, JSONResponse):
+        return payload
+    platform_key = str(payload.get("platform_key") or "").strip()
+    account_name = str(payload.get("account_name") or "").strip()[:80]
+    if not platform_key:
+        return _error(request, "VALIDATION_ERROR", "platform_key must not be empty")
+    conn = db.connect()
+    try:
+        tenant_id = _tenant(request)
+        # 平台白名单 = 库里已有账号的 platform_key → platform_name（seed 过的平台）
+        known = conn.execute(
+            "SELECT platform_name FROM channel_account WHERE tenant_id = ? AND platform_key = ? LIMIT 1",
+            (tenant_id, platform_key),
+        ).fetchone()
+        if not known:
+            return _error(request, "VALIDATION_ERROR", "未知平台：该平台尚未在系统中登记", 400)
+        ch = repo.create_channel(conn, tenant_id, platform_key, known["platform_name"], account_name)
+        support = publish_service.CHANNEL_SUPPORT.get(platform_key)
+        ch["support"] = support["kind"] if support else None
+        return JSONResponse(ch, status_code=201)
+    finally:
+        conn.close()
+
+
+async def delete_channel(request: Request):
+    """删除发布账号；已有发布记录的账号不可删（保留归因链）。"""
+    conn = db.connect()
+    try:
+        tenant_id = _tenant(request)
+        channel_id = request.path_params["channel_id"]
+        ch = repo.get_channel(conn, channel_id)
+        if not ch or ch["tenant_id"] != tenant_id:
+            return _error(request, "NOT_FOUND", "channel not found", 404)
+        if repo.channel_has_publications(conn, channel_id):
+            return _error(request, "CONFLICT", "该账号已有发布记录，不能删除（保留归因链）", 409)
+        if not repo.delete_channel(conn, tenant_id, channel_id):
+            return _error(request, "NOT_FOUND", "channel not found", 404)
+        return JSONResponse({"deleted": True, "channel_id": channel_id})
+    finally:
+        conn.close()
+
+
 async def connect_channel(request: Request):
     """真实连接(决策 011):浏览器渠道派生可见登录子进程,扫码后自动落库。
 
@@ -2375,7 +2425,9 @@ def create_app() -> Starlette:
             generate_ai_draft,
             methods=["POST"],
         ),
-Route(f"{settings.api_prefix}/channels", list_channels),
+Route(f"{settings.api_prefix}/channels", list_channels, methods=["GET"]),
+Route(f"{settings.api_prefix}/channels", create_channel, methods=["POST"]),
+Route(f"{settings.api_prefix}/channels/{{channel_id}}", delete_channel, methods=["DELETE"]),
 Route(f"{settings.api_prefix}/channels/{{channel_id}}/connect", connect_channel, methods=["POST"]),
 Route(f"{settings.api_prefix}/channels/{{channel_id}}/check", check_channel, methods=["POST"]),
         Route(f"{settings.api_prefix}/articles/{{article_id}}", article_detail, methods=["GET", "PATCH"]),

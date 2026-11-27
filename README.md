@@ -567,6 +567,7 @@ node scripts/seed_demo_assets.mjs                             # 给演示对象�
 node scripts/seededprofilecheck.mjs                           # 8 条 CDP 真点：演示资料全链验收——落地页/达标清单/台账回显串通
 node scripts/reset_demo_profile.mjs                           # 8 条 CDP 真点：回滚演示资料到诚实空态——删demo_资产+PATCH null清台账，保留其它键（seed的逆操作）
 node scripts/modellogocheck.mjs                               # 17 条 CDP 真点：8家AI头像全用官方logo(SVG/PNG)+官方配色，豆包无"豆"字，单一数据源两处共用
+node scripts/multichannelcheck.mjs                            # 8 条 CDP 真点：同平台多发布账号——添加/同平台2个/前端渲染/未知平台400/删除恢复（副本库）
 node scripts/interventioncheck.mjs                            # 9 条 CDP 真点：采集健康页人工干预跟进记录——添加/刷新仍在/删除，存 settings.interventions（SOP缺口4）
 node scripts/loopcheck.mjs                                    # 7 条 CDP 真点：业务闭环（机会页写这篇→正确对象建草稿→演示对象不受影响）
 node scripts/freshcheck.mjs                                   # 服务/工作区代码版本一致性（旧进程假红灯的机器判据）

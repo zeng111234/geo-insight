@@ -407,6 +407,48 @@ def get_channel(conn: sqlite3.Connection, channel_id: str) -> dict | None:
     return dict(row) if row else None
 
 
+def create_channel(
+    conn: sqlite3.Connection,
+    tenant_id: str,
+    platform_key: str,
+    platform_name: str,
+    account_name: str | None,
+) -> dict:
+    """在同一平台下新增一个发布账号（007 已去掉 UNIQUE(tenant,platform)）。
+
+    登录态由 platform_key 决定（浏览器 profile 按平台共享），新账号初始为
+    disconnected，需单独连接；account_name 只作区分标注，不代表独立登录态。
+    """
+    channel_id = str(uuid.uuid4())
+    conn.execute(
+        """INSERT INTO channel_account
+           (id, tenant_id, platform_key, platform_name, account_name, status, login_mode)
+           VALUES (?, ?, ?, ?, ?, 'disconnected', NULL)""",
+        (channel_id, tenant_id, platform_key, platform_name, account_name or None),
+    )
+    conn.commit()
+    return get_channel(conn, channel_id)  # type: ignore[return-value]
+
+
+def channel_has_publications(conn: sqlite3.Connection, channel_id: str) -> bool:
+    """该账号是否已有发布记录——有则不能删（publication 有 FK，删会断链）。"""
+    row = conn.execute(
+        "SELECT 1 FROM publication WHERE channel_id = ? LIMIT 1", (channel_id,)
+    ).fetchone()
+    return row is not None
+
+
+def delete_channel(conn: sqlite3.Connection, tenant_id: str, channel_id: str) -> bool:
+    """删除账号；有发布记录时拒绝（保住归因链）。数据完整性守在仓库层。"""
+    if channel_has_publications(conn, channel_id):
+        return False
+    cur = conn.execute(
+        "DELETE FROM channel_account WHERE id = ? AND tenant_id = ?", (channel_id, tenant_id)
+    )
+    conn.commit()
+    return cur.rowcount > 0
+
+
 def list_articles(conn: sqlite3.Connection, tracker_id: str, tenant_id: str) -> list[dict]:
     rows = conn.execute(
         """
