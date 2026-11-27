@@ -48,7 +48,10 @@ try {
     var tags=chips.map(function(c){var t=c.querySelector('.tag');return t?t.textContent:''});
     return {count:chips.length, allDraft:tags.length>0 && tags.every(function(t){return t==='草稿'})};
   })()`);
-  check(draft.count === 5 && draft.allDraft, "草稿筛选只剩草稿文章（排除钉住）", JSON.stringify(draft));
+  // 草稿篇数会随 AI 生成/发布变化，硬编码 5 会被正常的数据增长误判成回归。
+  // 真正要守的是「筛选后只剩草稿」；筛选是否生效由下一步待审核=1 交叉证明。
+  check(draft.count > 0 && draft.count <= allCount && draft.allDraft,
+    "草稿筛选只剩草稿文章（排除钉住）", JSON.stringify(draft));
 
   // 4) 点「待审核」→ 非钉住 1 篇
   const review = await ev(`(function(){
