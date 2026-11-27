@@ -71,20 +71,32 @@ async function evaluate(expr) {
   return r.result.value;
 }
 
+// 默认开鉴权：接口一律在浏览器里 fetch（带会话 cookie 与 CSRF），
+// Node 侧 fetch 不带 cookie 会静默 401，判断全乱。项目里同类坑已出现多次。
+async function api(path, options = {}) {
+  const method = options.method || "GET";
+  const csrf = method === "GET" ? "" :
+    "document.cookie.split(';').forEach(function(c){var p=c.trim().split('=');" +
+    "if(p[0]==='geo_csrf')headers['X-CSRF-Token']=decodeURIComponent(p.slice(1).join('='));});";
+  const body = options.body
+    ? `init.body = ${JSON.stringify(typeof options.body === "string" ? options.body : JSON.stringify(options.body))};`
+    : "";
+  return await evaluate(`(async function(){
+    var headers = ${JSON.stringify(options.headers || {})};
+    ${csrf}
+    var init = { method: ${JSON.stringify(method)}, headers: headers };
+    ${body}
+    var res = await fetch(${JSON.stringify(path)}, init);
+    var data = await res.json().catch(function(){ return {}; });
+    return { status: res.status, data: data };
+  })()`);
+}
+
 const results = [];
 const check = (ok, label, extra = "") => {
   results.push(ok);
   console.log(`${ok ? "PASS" : "FAIL"}  ${label}${extra ? ` (${extra})` : ""}`);
 };
-
-// 本项目默认开鉴权：本脚本用 Node fetch(不带 cookie)读接口，鉴权下会静默 401
-// 导致判断全乱。早点说清楚，别让人对着一堆假 FAIL 猜（同类问题已出现 4 次）。
-const probe = await fetch(`${BASE}/v1/trackers`);
-if (probe.status === 401) {
-  console.log("FAIL  服务开启了鉴权，本脚本的 Node fetch 不带 cookie，会静默失败。");
-  console.log("      用 GEO_AUTH_REQUIRED=0 python backend/run.py 启动后再跑本脚本。");
-  process.exit(1);
-}
 
 try {
   ws = new WebSocket(await target());
@@ -99,6 +111,19 @@ try {
   };
   await send("Page.enable");
   await send("Runtime.enable");
+
+  // 默认鉴权环境：打开首页，遇到登录页就自动登录，后续浏览器内 fetch 带 cookie。
+  await send("Page.navigate", { url: BASE + "/" });
+  await sleep(2400);
+  if (await evaluate(`location.pathname`) === "/login") {
+    await evaluate(`(function(){
+      document.querySelector('input[name=email]').value = 'admin';
+      document.querySelector('input[name=password]').value = 'admin123';
+      document.querySelector('form').submit();
+      return true;
+    })()`);
+    await sleep(2000);
+  }
 
   const errors = [];
   ws.addEventListener("message", (e) => {
@@ -192,18 +217,18 @@ try {
     await evaluate(`document.querySelector('#newTrackerForm button[type=submit]').click()`);
     await sleep(1800);
 
-    const list = await (await fetch(`${BASE}/v1/trackers`)).json();
+    const list = (await api('/v1/trackers')).data;
     const created = (list.items || []).find((t) => t.name === TEMP_NAME);
     createdId = created ? created.id : null;
     check(!!createdId, "表单提交真建出对象（接口可查）", createdId || "未创建");
 
     // P1：新字段真落库——从接口详情读回，不是只看输入框填过
     if (createdId) {
-      const detail = await (await fetch(`${BASE}/v1/trackers/${createdId}`)).json();
+      const detail = (await api(`/v1/trackers/${createdId}`)).data;
       check(detail.website === "https://example.com/check", "官网地址落库并可回显", detail.website || "空");
       const kw = (detail.keywords || []).map((x) => (typeof x === "string" ? x : x.text || "")).join(",");
       check(kw.indexOf("检查词A") >= 0 && kw.indexOf("检查词B") >= 0, "核心词落库", kw || "空");
-      const qs = await (await fetch(`${BASE}/v1/trackers/${createdId}/questions`)).json();
+      const qs = (await api(`/v1/trackers/${createdId}/questions`)).data;
       const texts = (qs.items || []).map((q) => q.text).join("|");
       check(texts.indexOf("检查问题一") >= 0 && texts.indexOf("核心检查问题") >= 0,
         "监控问题落库", `${(qs.items || []).length} 条`);
@@ -241,16 +266,16 @@ try {
     // 10. 点 UI「删除」按钮直接删掉临时对象——无确认框、一次点击即生效。
     await evaluate(`document.getElementById('deleteBtn').click()`);
     await sleep(1500);
-    const afterUiDelete = await (await fetch(`${BASE}/v1/trackers`)).json();
+    const afterUiDelete = (await api('/v1/trackers')).data;
     const stillExists = (afterUiDelete.items || []).some((t) => t.id === createdId);
     check(!stillExists, "点删除直接删掉（无二次确认）", stillExists ? "仍存在" : "已删除");
     createdId = null; // 已由 UI 删除，finally 不必再调接口清理
   } finally {
     if (createdId) {
-      const del = await fetch(`${BASE}/v1/trackers/${createdId}`, { method: "DELETE" });
+      const del = await api(`/v1/trackers/${createdId}`, { method: "DELETE" });
       check(del.status === 204, "清理临时对象（DELETE 204）", `HTTP ${del.status}`);
     }
-    const finalList = await (await fetch(`${BASE}/v1/trackers`)).json();
+    const finalList = (await api('/v1/trackers')).data;
     check((finalList.items || []).length === optionsBefore,
       "清理后 tracker 数回到原值", `${(finalList.items || []).length} 个`);
   }
@@ -331,9 +356,9 @@ try {
   // P6 是新接口，只验「有表格」会因空壳假绿；必须行数与接口一致、进度格式正确。
   await send("Page.navigate", { url: `${BASE}/monitor?tab=health` });
   await sleep(4000);
-  const runsApi = await (await fetch(
-    `${BASE}/v1/trackers/11111111-1111-1111-1111-111111111111/runs?from=2026-11-01&to=2026-11-30`
-  )).json();
+  const runsApi = (await api(
+    '/v1/trackers/11111111-1111-1111-1111-111111111111/runs?from=2026-11-01&to=2026-11-30'
+  )).data;
   const apiCount = (runsApi.items || []).length;
   const runsUi = await evaluate(`(function () {
     var rules = Array.from(document.querySelectorAll('#tabBody .rule'))

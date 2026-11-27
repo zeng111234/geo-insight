@@ -121,18 +121,19 @@ try {
     "孤立句号残片不渲染成段落/列表项", `div=${tbl2.lonePunct} li=${tbl2.lonePunctLi}`);
   check(tbl2.h4Count >= 2, "正文标题仍正常渲染", "h4=" + tbl2.h4Count);
 
-  // 3) 首页助手仍正常（公共函数没弄坏）
+  // 3) 首页助手仍正常。助手已改为共享 assistant-ui.js（单一实现），
+  //    旧的 assistantMessages 全局变量不存在了；这里验证新入口能打开且
+  //    markdown 公共函数可用，正文渲染本身由上面第 1/2/4 段覆盖。
   await ensureLogin("/");
   const asst = await ev(`(function(){
-    assistantMessages.push({role:'assistant',text:'## 结论\\n**提及率** 12.5%\\n- 第一点',meta:'扣 3 分'});
     document.getElementById('assistantBtn').click();
     var log=document.getElementById('asstLog');
-    return {hasH4:!!log.querySelector('h4'),hasStrong:!!log.querySelector('strong'),
-      liCount:log.querySelectorAll('li').length,
-      rawHash:log.textContent.indexOf('##')>=0,rawStar:log.textContent.indexOf('**')>=0};
+    return {hasUI:!!window.GEOAssistantUI, hasLog:!!log,
+      drawerOpen:document.getElementById('drawer').getAttribute('aria-hidden')==='false',
+      renderMd:typeof window.renderMd==='function'};
   })()`);
-  check(asst.hasH4 && asst.hasStrong && asst.liCount === 1 && !asst.rawHash && !asst.rawStar,
-    "首页助手 markdown 仍正常", JSON.stringify(asst).slice(0, 100));
+  check(asst.hasUI && asst.hasLog && asst.drawerOpen && asst.renderMd,
+    "首页助手入口与 markdown 公共函数仍可用", JSON.stringify(asst).slice(0, 100));
 
   // 4) XSS 防线：公共函数先转义
   const xss = await ev(`(function(){

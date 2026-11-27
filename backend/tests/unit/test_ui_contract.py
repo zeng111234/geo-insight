@@ -534,12 +534,22 @@ class E2EAuthAdaptationContractTest(unittest.TestCase):
 
     def test_all_e2e_scripts_handle_auth(self):
         scripts_dir = PROJECT_ROOT / "backend" / "scripts"
-        for name in ("aigenbuttoncheck.mjs", "aifactcheck.mjs", "p5check.mjs", "authflowcheck.mjs"):
+        for name in (
+            "aigenbuttoncheck.mjs", "aifactcheck.mjs", "p5check.mjs",
+            "authflowcheck.mjs", "interactioncheck.mjs",
+        ):
             src = (scripts_dir / name).read_text(encoding="utf-8")
             self.assertIn('"/login"', src, f"{name} 缺登录页检测")
             self.assertIn("admin123", src, f"{name} 缺自动登录凭据")
             # 不能有 Node 侧直接 fetch BASE+/v1（不带 cookie 会 401）
             self.assertNotIn("fetch(BASE + \"/v1/", src, f"{name} 用了 Node fetch 读接口")
+
+    def test_interactioncheck_reads_api_inside_browser(self):
+        """该脚本原来在默认鉴权下直接退出；修后必须真登录并在浏览器内读接口。"""
+        src = (PROJECT_ROOT / "backend" / "scripts" / "interactioncheck.mjs").read_text(encoding="utf-8")
+        self.assertIn("async function api(path", src, "缺浏览器内 fetch 封装")
+        self.assertIn("X-CSRF-Token", src, "写请求没带 CSRF")
+        self.assertNotIn('GEO_AUTH_REQUIRED=0 python', src, "还在让人切免鉴权环境")
 
     def test_node_fetch_scripts_handle_auth(self):
         """pagecheck 是纯 Node fetch 脚本（非浏览器），登录方式不同：POST /login 拿 cookie。"""
