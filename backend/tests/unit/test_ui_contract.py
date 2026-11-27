@@ -372,17 +372,19 @@ class AnswerChatViewContractTest(unittest.TestCase):
         self.assertIn("chat-head", html)
         self.assertIn("bubble-row mine", html, "用户提问气泡要在右侧")
         self.assertIn("bubble ai", html)
-        self.assertIn("MODEL_META", html)
+        self.assertIn("UIModelLogos", html, "answer.html 必须从单一数据源取官方 logo")
+        # 显示名集中在 model-logos.js，渲染时用 m.label 动态取
+        logos = (PROJECT_ROOT / "frontend" / "static" / "model-logos.js").read_text(encoding="utf-8")
         for label in ("DeepSeek", "Kimi", "豆包", "文心一言"):
-            self.assertIn(label, html, f"模型显示名缺失: {label}")
+            self.assertIn(label, logos, f"模型显示名缺失: {label}")
 
     def test_model_labels_match_backend_channels(self):
         from geo.domain.channels import CHANNELS
         labels = {c["label"] for c in CHANNELS}
-        html = (PROJECT_ROOT / "frontend" / "static" / "answer.html").read_text(encoding="utf-8")
-        # 前端至少要有后端 8 模型对应的显示名
+        logos = (PROJECT_ROOT / "frontend" / "static" / "model-logos.js").read_text(encoding="utf-8")
+        # 显示名集中在 model-logos.js（单一数据源），至少覆盖后端 8 模型
         for label in ("豆包", "DeepSeek", "Kimi", "千问", "元宝", "文心一言", "夸克 AI", "Bing AI"):
-            self.assertIn(label, html, f"模型 {label} 前端缺失")
+            self.assertIn(label, logos, f"模型 {label} 前端缺失")
 
 
 class ModelBadgeContractTest(unittest.TestCase):
@@ -397,8 +399,9 @@ class ModelBadgeContractTest(unittest.TestCase):
         css = (PROJECT_ROOT / "frontend" / "static" / "app.css").read_text(encoding="utf-8")
         self.assertIn("modelBadge: modelBadge", js, "app.js 未导出 modelBadge")
         self.assertIn(".model-badge-av", css, "app.css 缺头像样式")
+        logos = (PROJECT_ROOT / "frontend" / "static" / "model-logos.js").read_text(encoding="utf-8")
         for label in ("豆包", "DeepSeek", "Kimi", "千问", "元宝", "文心一言", "夸克 AI", "Bing AI"):
-            self.assertIn(label, js, f"模型显示名缺失: {label}")
+            self.assertIn(label, logos, f"模型显示名缺失: {label}")
 
     def test_pages_use_model_badge(self):
         static = PROJECT_ROOT / "frontend" / "static"
@@ -650,6 +653,56 @@ class ServiceLedgerContractTest(unittest.TestCase):
         # 落地页读 null 靠 isinstance(dict) 守护，不能让回滚后页面崩
         site = (PROJECT_ROOT / "backend" / "src" / "geo" / "services" / "site_service.py").read_text(encoding="utf-8")
         self.assertIn('isinstance(settings.get("service"), dict)', site, "落地页必须守护 null，否则回滚后 500")
+
+
+class ModelLogoContractTest(unittest.TestCase):
+    """8 家 AI 头像用官方 logo：单一数据源、所有页面接入、豆包不再是「豆」字。"""
+
+    MODELS = ("deepseek", "doubao", "kimi", "qwen", "yuanbao", "wenxin", "quark", "bing")
+
+    @classmethod
+    def setUpClass(cls):
+        static = PROJECT_ROOT / "frontend" / "static"
+        cls.logos = (static / "model-logos.js").read_text(encoding="utf-8")
+        cls.appjs = (static / "app.js").read_text(encoding="utf-8")
+        cls.answer = (static / "answer.html").read_text(encoding="utf-8")
+        cls.pages = list(static.glob("*.html"))
+
+    def test_all_official_logos_present_as_graphics(self):
+        for m in self.MODELS:
+            self.assertIn("%s: {" % m, self.logos, "%s 不在官方 logo 数据源里" % m)
+        # 8 个 logo 值必须是 SVG/PNG 图形，不是汉字/字母
+        import re
+        values = re.findall(r'^\s{4}\w+: ("(?:<svg|data:image|.{0,3})[^\n]*)",?$', self.logos, re.M)
+        graphic = [v for v in values if v.startswith('"<svg') or "data:image" in v]
+        self.assertGreaterEqual(len(graphic), 8, "官方 logo 图形不足 8 个，可能有模型退回文字")
+        self.assertNotIn('"豆"', self.logos, "豆包不能用「豆」字冒充官方 logo")
+
+    def test_official_brand_colors_kept(self):
+        for token, name in [("#1e37fc", "豆包蓝"), ("#37e1be", "豆包绿"), ("#a569ff", "豆包紫"),
+                            ("#38cf6f", "元宝绿"), ("#167adf", "文心蓝"), ("#4D6BFE", "DeepSeek 蓝")]:
+            self.assertIn(token, self.logos, "丢了官方配色 %s" % name)
+        self.assertIn("data:image/png;base64", self.logos, "夸克缺官网 favicon 蓝环")
+
+    def test_single_source_used_by_app_and_answer(self):
+        self.assertIn("window.UIModelLogos", self.appjs, "app.js 必须从单一数据源取 logo")
+        self.assertIn("window.UIModelLogos", self.answer, "answer.html 必须从单一数据源取 logo（不许两张皮）")
+        self.assertNotIn("DEEPSEEK_WHALE", self.appjs, "app.js 还有内联 logo 副本")
+        self.assertNotIn("DEEPSEEK_WHALE", self.answer, "answer.html 还有内联 logo 副本")
+        self.assertNotIn('abbr: "豆"', self.appjs + self.answer, "还有「豆」字头像残留")
+        # app.js 的 IIFE 无 root 参数，必须用 window（曾踩过 root 未定义导致整个 IIFE 挂掉）
+        self.assertIn("var U = window.UIModelLogos;", self.appjs, "必须用 window，否则 root 未定义 GEO 全挂")
+        self.assertNotIn("var U = root.UIModelLogos", self.appjs, "root 未定义会让 window.GEO 失效")
+
+    def test_every_page_using_app_js_loads_logos_first(self):
+        for page in self.pages:
+            src = page.read_text(encoding="utf-8")
+            if 'src="/static/app.js"' not in src:
+                continue
+            logo_pos = src.find('src="/static/model-logos.js"')
+            app_pos = src.find('src="/static/app.js"')
+            self.assertGreaterEqual(logo_pos, 0, "%s 没引入 model-logos.js，徽章会退回文字" % page.name)
+            self.assertLess(logo_pos, app_pos, "%s 必须在 app.js 之前加载 model-logos.js" % page.name)
 
 
 if __name__ == "__main__":

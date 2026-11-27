@@ -222,8 +222,11 @@ label.field > input, label.field > select, label.field > textarea { width: 100%;
 
 /* 模型头像徽章：表格/列表里显示 AI 平台，头像+名字一眼可分（老板要求，不再纯文字） */
 .model-badge { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: var(--fs-meta); color: var(--text-body); }
+/* 模型头像：白底细边框，容纳各家官方彩色 logo（单色 logo 已填官方品牌色）。 */
 .model-badge-av { flex: 0 0 20px; width: 20px; height: 20px; border-radius: 50%; display: inline-flex;
-  align-items: center; justify-content: center; font-size: var(--fs-caption); font-weight: 700; color: #fff; letter-spacing: -0.3px; }
+  align-items: center; justify-content: center; font-size: var(--fs-caption); font-weight: 700;
+  color: var(--text-body); background: #fff; border: 1px solid var(--border); overflow: hidden; letter-spacing: -0.3px; }
+.model-badge-av svg, .model-badge-av img, .bubble-av svg, .bubble-av img { max-width: 100%; max-height: 100%; }
 .chip {
   display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
   border: 1px solid var(--border); background: var(--panel); color: var(--muted); font-size: var(--fs-label);

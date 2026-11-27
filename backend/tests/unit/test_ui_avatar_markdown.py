@@ -17,44 +17,47 @@ ANSWER = STATIC / "answer.html"
 
 
 class WhaleAvatarContractTest(unittest.TestCase):
+    """DeepSeek 鲸鱼官方 logo。原断言锁死在 app.js/answer.html 的内联副本，
+    现 8 家 logo 已集中到 model-logos.js（单一数据源，消除两张皮），断言随之迁移。"""
+
     @classmethod
     def setUpClass(cls):
         cls.app_js = APP_JS.read_text(encoding="utf-8")
         cls.index = INDEX.read_text(encoding="utf-8")
         cls.answer = ANSWER.read_text(encoding="utf-8")
+        cls.logos = (STATIC / "model-logos.js").read_text(encoding="utf-8")
 
-    def test_deepseek_meta_has_whale_svg_in_both_files(self):
-        """app.js 与 answer.html 两处 MODEL_META 都要给 DeepSeek 配 svg。"""
-        self.assertIn("svg: DEEPSEEK_WHALE", self.app_js)
-        self.assertIn("svg: DEEPSEEK_WHALE", self.answer)
+    def test_official_logo_in_single_source(self):
+        """8 家官方 logo 集中在 model-logos.js，app.js 与 answer.html 都从这里取。"""
+        self.assertIn("window.UIModelLogos", self.app_js)
+        self.assertIn("window.UIModelLogos", self.answer)
+        self.assertIn("deepseek:", self.logos)
+        self.assertIn("doubao:", self.logos)
 
     def test_whale_svg_is_inline_not_external_image(self):
         """鲸鱼用内联 SVG（离线可用、无版权图片依赖），不是外链图片。"""
-        self.assertIn("<svg viewBox=", self.app_js)
-        self.assertIn("<svg viewBox=", self.answer)
-        self.assertNotIn("deepseek-logo.png", self.app_js)
+        self.assertIn("<svg viewBox=", self.logos)
+        self.assertNotIn("deepseek-logo.png", self.logos)
 
     def test_whale_uses_official_path_not_handdrawn(self):
         """用 DeepSeek 官方 logo 的 path（Simple Icons 收录），不是手画剪影。
 
-        用户明确嫌手画的鲸鱼丑、要求用官方的。官方 path 以 M23.748 开头；
-        手画版以 M2.6 开头。锁住官方特征防止回退。
+        官方 path 以 M23.748 开头；手画版以 M2.6 开头。锁住官方特征防止回退。
         """
-        self.assertIn("M23.748 4.651c", self.app_js)
-        self.assertIn("M23.748 4.651c", self.answer)
-        self.assertNotIn("M2.6 13.9c", self.app_js)
-        self.assertNotIn("M2.6 13.9c", self.answer)
+        self.assertIn("M23.748 4.651c", self.logos)
+        self.assertNotIn("M2.6 13.9c", self.logos)
 
     def test_both_renderers_use_avatar_html_helper(self):
-        """两个头像渲染点都走 modelAvatarHtml（有 svg 用 svg，否则回退字母）。"""
-        self.assertIn("modelAvatarHtml(m)", self.app_js)
-        self.assertIn("modelAvatarHtml(m)", self.answer)
-        self.assertIn("m.svg ? m.svg : esc(m.abbr)", self.app_js)
-        self.assertIn("m.svg ? m.svg : esc(m.abbr)", self.answer)
+        """两个头像渲染点都从单一数据源取 modelAvatarHtml。"""
+        self.assertIn("modelAvatarHtml", self.app_js)
+        self.assertIn("modelAvatarHtml", self.answer)
+        self.assertIn("modelAvatarHtml", self.logos)
 
-    def test_other_models_keep_letter_fallback(self):
-        """其它模型仍用字母，回退逻辑不能被破坏。"""
-        self.assertIn('kimi:     { label: "Kimi",      abbr: "K"', self.app_js)
+    def test_other_models_use_official_logos_not_letters(self):
+        """用户要求所有模型用官方 logo，不再用字母/汉字——豆包不能是「豆」。"""
+        for key in ("kimi", "qwen", "yuanbao", "wenxin", "quark", "bing"):
+            self.assertIn("%s:" % key, self.logos, "%s 缺官方 logo" % key)
+        self.assertNotIn('"豆"', self.logos, "豆包不能用「豆」字冒充官方 logo")
 
 
 class AssistantMarkdownContractTest(unittest.TestCase):
