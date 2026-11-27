@@ -827,8 +827,7 @@ async function addChannelAccount() {
 }
 
 async function deleteChannelAccount(id) {
-  const ch = state.channels.find((c) => c.id === id);
-  if (!window.confirm("删除账号「" + ((ch && ch.account_name) || (ch && ch.platform_name) || id) + "」？")) return;
+  // 自用系统：删除不弹确认，直接执行；成功后 toast 明示。
   try {
     await api("/channels/" + id, { method: "DELETE" });
     state.selected.delete(id);

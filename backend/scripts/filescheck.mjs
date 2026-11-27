@@ -52,11 +52,13 @@ try {
   const meta = await ev(`document.getElementById('assetMeta').textContent`);
   check(/[1-9]/.test(meta), "清单计数更新", meta);
 
-  // 删除
-  await ev(`(function(){var b=document.querySelector('#gallery [data-del]');if(b){window.confirm=function(){return true};b.click()}})()`);
+  // 删除：不再弹确认——不 mock confirm，点一下直接删；状态栏明示「已删除」。
+  check(await ev(`!document.getElementById('confirmDialog')`), "资料页无确认弹窗");
+  await ev(`document.querySelector('#gallery [data-del]').click()`);
   let gone = -1;
   for (let i = 0; i < 40; i++) { await sleep(250); gone = await ev(`document.querySelectorAll('#gallery img').length`); if (gone === 0) break; }
   check(gone === 0, "删除后缩略图消失", `${gone} 项`);
+  check(/已删除/.test(await ev(`document.getElementById('upState').textContent`)), "删除状态明示");
 
   const passed = results.filter(Boolean).length;
   console.log(`\n${passed}/${results.length} checks passed`);

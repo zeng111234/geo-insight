@@ -120,12 +120,12 @@
 
   $("gallery").addEventListener("click", async function (e) {
     var btn = e.target.closest("[data-del]"); if (!btn) return;
-    if (!window.confirm("确定删除这张资料？")) return;
+    // 自用系统：删除不弹确认，直接执行；结果用 upState 明示，不让用户猜。
     var t = G.tracker();
     var r = await fetch("/v1/trackers/" + encodeURIComponent(t) + "/assets/" + encodeURIComponent(btn.dataset.del), {
       method: "DELETE", headers: { "X-CSRF-Token": csrfToken() }
     });
-    if (r.status === 204) await load();
+    if (r.status === 204) { $("upState").textContent = "已删除"; await load(); }
     else $("upState").textContent = "删除失败：" + r.status;
   });
 

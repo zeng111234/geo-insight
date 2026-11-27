@@ -799,5 +799,37 @@ class ArticleFilterContractTest(unittest.TestCase):
         self.assertIn('state.articleSort === "title"', html, "排序没生效")
 
 
+class DirectDeleteContractTest(unittest.TestCase):
+    """自用系统不搞二次确认：所有删除点一次即生效，成功/失败仍要有反馈。
+
+    2026-11-27 用户反馈「每次都要确认太麻烦」。此前删除确认分散在
+    window.confirm / 自定义 dialog / 手打对象名三种形态，这里统一守住不再回退。
+    """
+
+    def test_no_delete_confirmation_in_any_page(self):
+        pages = ("files.html", "studio.html", "settings.html", "monitor.html")
+        for name in pages:
+            src = (PROJECT_ROOT / "frontend" / "static" / name).read_text(encoding="utf-8")
+            self.assertNotIn("window.confirm", src, f"{name} 的 confirm 回来了")
+            for symbol in ("delDialog", "delOk", "delInput", "confirmDialog", "confirmDelete"):
+                self.assertNotIn(symbol, src, f"{name} 的确认弹窗 {symbol} 回来了")
+
+    def test_delete_still_gives_feedback(self):
+        """去掉确认不等于静默——删除结果仍要让用户看见。"""
+        files = (PROJECT_ROOT / "frontend" / "static" / "files.html").read_text(encoding="utf-8")
+        studio = (PROJECT_ROOT / "frontend" / "static" / "studio.html").read_text(encoding="utf-8")
+        settings = (PROJECT_ROOT / "frontend" / "static" / "settings.html").read_text(encoding="utf-8")
+        monitor = (PROJECT_ROOT / "frontend" / "static" / "monitor.html").read_text(encoding="utf-8")
+        self.assertIn('"已删除"', files, "资料删除没有状态反馈")
+        self.assertIn('toast("账号已删除"', studio, "账号删除没有 toast")
+        self.assertIn("已删除别名", settings, "别名删除没有 toast")
+        self.assertIn("已删除「", monitor, "监控对象删除没有 toast")
+
+    def test_update_confirmation_intentionally_kept(self):
+        """更新会重启服务，不是删除——这道确认按范围保留。"""
+        update = (PROJECT_ROOT / "frontend" / "static" / "update.html").read_text(encoding="utf-8")
+        self.assertIn("window.confirm", update, "更新确认被误删了")
+
+
 if __name__ == "__main__":
     unittest.main()

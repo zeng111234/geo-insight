@@ -315,8 +315,6 @@
   </main>
 </div>
 
-<!-- 删除确认：要求手打对象名，不是点一下「确定」。
-     一次删除会带走该对象的问题、答案、提及、引用与报告，误点的代价太大。 -->
 <!-- E1e 新建监控右侧抽屉：字段与校验和 /settings 的 newForm 完全一致。
      就近创建，不跳页——演示时跳出当前上下文最容易断节奏。 -->
 <dialog id="newDrawer">
@@ -349,22 +347,6 @@
     <div class="dialog-foot">
       <button type="button" id="ntCancel">取消</button>
       <button type="submit" class="primary">创建并继续</button>
-    </div>
-  </form>
-</dialog>
-
-<dialog id="delDialog">
-  <form method="dialog">
-    <h2>删除监控对象</h2>
-    <div class="dialog-body">
-      <p id="delSummary" style="margin:0 0 12px;font-size:12.5px;line-height:1.7"></p>
-      <label class="field"><span>输入对象名称以确认：<code id="delName"></code></span>
-        <input id="delInput" type="text" autocomplete="off" placeholder="逐字输入上面的名称" /></label>
-      <div class="notice warn">删除会连带清空该对象的问题、答案、提及、引用与报告，不可恢复。审计日志会留下这次删除的完整快照。</div>
-    </div>
-    <div class="dialog-foot">
-      <button value="cancel">取消</button>
-      <button value="ok" id="delOk" class="danger" disabled>永久删除</button>
     </div>
   </form>
 </dialog>
@@ -1972,35 +1954,13 @@
     }
   });
 
-  // 删除：弹框 + 手打对象名。点一下「确定」就删掉几千行的设计不该存在。
-  var delTarget = null;
-  $("deleteBtn").addEventListener("click", function () {
+  // 删除：自用系统不搞二次确认，点一下直接删；成功/失败都用 toast 明示。
+  $("deleteBtn").addEventListener("click", async function () {
     var t = currentTracker();
     if (!t) return;
-    delTarget = t;
-    var qs = t.question_summary || {};
-    $("delName").textContent = t.name;
-    $("delSummary").innerHTML =
-      "即将删除 <b>" + esc(t.brand_name || t.name) + "</b>，包含 " +
-      G.num(qs.total) + " 个问题及其全部答案、提及、引用与报告。";
-    $("delInput").value = "";
-    $("delOk").disabled = true;
-    $("delDialog").showModal();
-    $("delInput").focus();
-  });
-
-  $("delInput").addEventListener("input", function () {
-    // 逐字相等才放行：允许前后空格，不允许只打一部分
-    $("delOk").disabled = !delTarget || $("delInput").value.trim() !== delTarget.name;
-  });
-
-  $("delDialog").addEventListener("close", async function () {
-    if ($("delDialog").returnValue !== "ok" || !delTarget) return;
-    var id = delTarget.id;
-    delTarget = null;
     try {
-      await G.del("/trackers/" + id);
-      G.toast("已删除，可在审计日志里查到这次操作的完整快照");
+      await G.del("/trackers/" + t.id);
+      G.toast("已删除「" + (t.brand_name || t.name) + "」，可在审计日志查到完整快照");
       await reloadTrackers();
     } catch (e) {
       G.toast("删除失败：" + e.message, "error");

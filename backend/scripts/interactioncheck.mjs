@@ -126,38 +126,11 @@ try {
     "对象头 7 个按钮，顺序同参考系统", labels.join(" | ")
   );
 
-  // 2. 点删除 → 弹框出现，确认按钮初始禁用
-  await evaluate(`document.getElementById('deleteBtn').click()`);
-  await sleep(500);
-  check(await evaluate(`document.getElementById('delDialog').open`) === true, "点删除弹出确认框");
-  check(await evaluate(`document.getElementById('delOk').disabled`) === true, "未输入名称时「永久删除」禁用");
-
-  // 3. 输错名字仍禁用，逐字输对才放行
-  await evaluate(`
-    (function () {
-      var el = document.getElementById('delInput');
-      el.value = '随便乱打';
-      el.dispatchEvent(new Event('input'));
-    })();
-  `);
-  const afterWrong = await evaluate(`document.getElementById('delOk').disabled`);
-  const realName = await evaluate(`document.getElementById('delName').textContent`);
-  await evaluate(`
-    (function () {
-      var el = document.getElementById('delInput');
-      el.value = ${JSON.stringify("__NAME__")};
-      el.dispatchEvent(new Event('input'));
-    })();
-  `.replace("__NAME__", realName));
-  const afterRight = await evaluate(`document.getElementById('delOk').disabled`);
-  check(afterWrong === true, "名称不对时仍然禁用");
-  check(afterRight === false, "逐字输入正确名称后放行", realName);
-
-  // 4. 取消，不能真删
-  await evaluate(`document.getElementById('delDialog').close('cancel')`);
-  await sleep(300);
-  const stillThere = await evaluate(`document.getElementById('objName').textContent`);
-  check(stillThere.length > 0 && stillThere !== "—", "取消后对象还在", stillThere);
+  // 2. 删除不再要确认：没有确认弹窗/手打输入框，按钮直接可点。
+  //    真删除放到后面临时对象上验，不在这里删掉主对象（后续暂停/恢复还要用）。
+  check(await evaluate(`!document.getElementById('delDialog')`), "删除确认弹窗已移除");
+  check(await evaluate(`!document.getElementById('delInput')`), "手打名称确认已移除");
+  check(await evaluate(`document.getElementById('deleteBtn').disabled === false`), "删除按钮直接可用");
 
   // 5. 暂停 → 按钮变「恢复」+ 标签「已暂停」
   await evaluate(`document.getElementById('pauseBtn').click()`);
@@ -264,14 +237,22 @@ try {
     // 新建对象没有答案数据，表格区会渲染空提示而不是 <table>——
     // 这里守的是「视图切换生效」（按钮高亮 + 有内容区），不强制表格行存在。
     check(browse.btnOn, "表格视图按钮高亮（新建对象可无数据）", `on=${browse.btnOn}`);
+
+    // 10. 点 UI「删除」按钮直接删掉临时对象——无确认框、一次点击即生效。
+    await evaluate(`document.getElementById('deleteBtn').click()`);
+    await sleep(1500);
+    const afterUiDelete = await (await fetch(`${BASE}/v1/trackers`)).json();
+    const stillExists = (afterUiDelete.items || []).some((t) => t.id === createdId);
+    check(!stillExists, "点删除直接删掉（无二次确认）", stillExists ? "仍存在" : "已删除");
+    createdId = null; // 已由 UI 删除，finally 不必再调接口清理
   } finally {
     if (createdId) {
       const del = await fetch(`${BASE}/v1/trackers/${createdId}`, { method: "DELETE" });
       check(del.status === 204, "清理临时对象（DELETE 204）", `HTTP ${del.status}`);
-      const finalList = await (await fetch(`${BASE}/v1/trackers`)).json();
-      check((finalList.items || []).length === optionsBefore,
-        "清理后 tracker 数回到原值", `${(finalList.items || []).length} 个`);
     }
+    const finalList = await (await fetch(`${BASE}/v1/trackers`)).json();
+    check((finalList.items || []).length === optionsBefore,
+      "清理后 tracker 数回到原值", `${(finalList.items || []).length} 个`);
   }
 
   // 9. 首页下钻抽屉：点指标卡片 → 抽屉打开 → 真加载出样本表（非零行、带分页）
@@ -379,39 +360,15 @@ try {
   ), "每行 6 列、进度为 成功/总数 格式",
     runsUi.rows && runsUi.rows[0] ? runsUi.rows[0].join(" | ") : "无行");
 
-  // 13. 设置页删除确认：点别名 × → 弹框说清后果 → 取消不掉数据（只读，不写库）
+  // 13. 设置页删除不弹确认：确认弹窗整体移除，别名/竞品删除按钮仍可点。
+  //     真删除会写库，不在演示对象上跑；删除直连行为已由第 10 步临时对象覆盖。
   await send("Page.navigate", { url: `${BASE}/settings` });
   await sleep(3500);
   const aliasButtons = await evaluate(`document.querySelectorAll('#aliases [data-alias]').length`);
   check(aliasButtons > 0, "设置页加载出别名删除按钮", `${aliasButtons} 个`);
-  const aliasBefore = await evaluate(`
-    Array.from(document.querySelectorAll('#aliases [data-alias]'))
-      .map(function (b) { return b.getAttribute('aria-label'); })
-  `);
-  await evaluate(`document.querySelector('#aliases [data-alias]').click()`);
-  await sleep(400);
-  const dialog = await evaluate(`({
-    open: document.getElementById('confirmDialog').open,
-    title: document.getElementById('confirmTitle').textContent.trim(),
-    text: document.getElementById('confirmText').textContent,
-  })`);
-  check(dialog.open === true && dialog.title === "删除别名", "点别名 × 弹出确认框", dialog.title);
-  check(/历史提及不会改变/.test(dialog.text),
-    "确认框说清后果（历史提及不变）", dialog.text.slice(0, 40));
-  await evaluate(`
-    (function () {
-      var b = document.querySelector('#confirmDialog button[value=cancel]');
-      if (b) b.click(); else document.getElementById('confirmDialog').close('cancel');
-    })()
-  `);
-  await sleep(300);
-  const aliasAfter = await evaluate(`
-    Array.from(document.querySelectorAll('#aliases [data-alias]'))
-      .map(function (b) { return b.getAttribute('aria-label'); })
-  `);
-  const dialogClosed = await evaluate(`!document.getElementById('confirmDialog').open`);
-  check(JSON.stringify(aliasAfter) === JSON.stringify(aliasBefore) && dialogClosed === true,
-    "取消后别名不变、弹框关闭（零写库）");
+  check(await evaluate(`!document.getElementById('confirmDialog')`), "设置页确认弹窗已移除");
+  check(await evaluate(`document.querySelectorAll('#competitors [data-competitor]').length > 0`),
+    "竞品删除按钮仍在");
 
   check(errors.length === 0, "全程无 JS 异常", errors.join("; "));
 
