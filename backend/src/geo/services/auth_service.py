@@ -135,6 +135,38 @@ def verify_password(password: str, stored: str | None) -> bool:
     return hmac.compare_digest(digest.hex(), expected)
 
 
+def change_password(
+    conn: sqlite3.Connection, user_id: str, current: str, new: str
+) -> None:
+    """改当前用户的密码：先验旧密码，再写新哈希。失败抛 ValueError。
+
+    刻意不在这里销毁会话——本机单用户工具，改完继续用当前窗口；
+    想踢掉其它设备可以退出登录。新密码强度只做最低限制（8 位），
+    与本地演示场景相称，别把用户挡在门外。
+    """
+    current = (current or "").strip()
+    new = (new or "").strip()
+    if not current:
+        raise ValueError("请输入当前密码")
+    if len(new) < 8:
+        raise ValueError("新密码至少 8 位")
+    row = conn.execute(
+        "SELECT id, password_hash FROM app_user WHERE id = ? AND status = 'active'",
+        (user_id,),
+    ).fetchone()
+    if not row:
+        raise ValueError("用户不存在或已停用")
+    if not verify_password(current, row["password_hash"]):
+        raise ValueError("当前密码不正确")
+    if verify_password(new, row["password_hash"]):
+        raise ValueError("新密码不能与当前密码相同")
+    conn.execute(
+        "UPDATE app_user SET password_hash = ? WHERE id = ?",
+        (hash_password(new), user_id),
+    )
+    conn.commit()
+
+
 # ---------------------------------------------------------------- 用户
 
 

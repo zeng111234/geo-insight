@@ -28,6 +28,66 @@ _ICONS = {
     "sources": '<circle cx="8" cy="8" r="6"/><path d="M8 2v6l4.5 3"/>',
 }
 
+# 修改密码弹层：跟侧栏一起由服务端注入，所有页面共用一份。
+# 写请求带 CSRF 双提交 token，与 logout 同一口径；用户身份只靠会话，
+# 表单里没有也不能有账号字段。成功提示用页面内 toast，不用 alert 阻塞自动化。
+_PASSWORD_UI = r'''
+<dialog id="pwdDialog" class="pwd-dialog">
+  <form id="pwdForm">
+    <h3>修改密码</h3>
+    <label>当前密码<input type="password" id="pwdCurrent" required autocomplete="current-password" /></label>
+    <label>新密码<input type="password" id="pwdNew" required minlength="8" autocomplete="new-password" /></label>
+    <label>确认新密码<input type="password" id="pwdConfirm" required autocomplete="new-password" /></label>
+    <div class="err" id="pwdError" role="alert"></div>
+    <div class="acts">
+      <button type="button" class="ghost" id="pwdCancel">取消</button>
+      <button type="submit" class="primary">保存</button>
+    </div>
+  </form>
+</dialog>
+<script>
+(function(){
+  var btn=document.getElementById('changePwdBtn');
+  var dlg=document.getElementById('pwdDialog');
+  if(!btn||!dlg) return;
+  var err=document.getElementById('pwdError');
+  btn.addEventListener('click',function(){
+    err.textContent='';
+    document.getElementById('pwdForm').reset();
+    dlg.showModal();
+  });
+  document.getElementById('pwdCancel').addEventListener('click',function(){dlg.close();});
+  document.getElementById('pwdForm').addEventListener('submit',async function(e){
+    e.preventDefault();
+    var cur=document.getElementById('pwdCurrent').value;
+    var nw=document.getElementById('pwdNew').value;
+    var cf=document.getElementById('pwdConfirm').value;
+    if(nw!==cf){err.textContent='两次输入的新密码不一致';return;}
+    if(nw.length<8){err.textContent='新密码至少 8 位';return;}
+    var m=document.cookie.match(/(?:^|;\s*)geo_csrf=([^;]+)/);
+    err.textContent='';
+    try{
+      var res=await fetch('/v1/auth/change-password',{
+        method:'POST',
+        headers:{'Content-Type':'application/json',
+                 'X-CSRF-Token':m?decodeURIComponent(m[1]):''},
+        body:JSON.stringify({current_password:cur,new_password:nw})
+      });
+      var data=await res.json().catch(function(){return {};});
+      if(!res.ok){err.textContent=data.message||('修改失败 HTTP '+res.status);return;}
+      dlg.close();
+      document.getElementById('pwdForm').reset();
+      var tip=document.createElement('div');
+      tip.className='pwd-toast';
+      tip.textContent=data.message||'密码已修改';
+      document.body.appendChild(tip);
+      setTimeout(function(){tip.remove();},2600);
+    }catch(ex){err.textContent='修改失败：'+ex.message;}
+  });
+})();
+</script>
+'''
+
 
 def _icon(key: str) -> str:
     return (
@@ -116,10 +176,15 @@ def render_sidebar(active: str) -> str:
             ".then(function(){location.href='/login'});return false;"
         )
         foot.append(
+            '<button type="button" class="ghost small side-pwd" '
+            'id="changePwdBtn">修改密码</button>'
+        )
+        foot.append(
             '<form method="post" action="/logout" class="side-logout" '
             f'onsubmit="{logout_js}">'
             '<button class="ghost small" type="submit">退出登录</button></form>'
         )
+        foot.append(_PASSWORD_UI)
     foot.append("</div>")
     parts.append("".join(foot))
     parts.append("</aside>")

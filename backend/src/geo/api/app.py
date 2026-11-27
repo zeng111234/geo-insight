@@ -315,6 +315,30 @@ async def logout(request: Request):
     return response
 
 
+async def change_password(request: Request):
+    """改当前登录用户密码。用户身份只从会话取，不信请求体里的账号。"""
+    user = getattr(request.state, "user", None)
+    if not user:
+        return _error(request, "UNAUTHORIZED", "请先登录", 401)
+    payload = await _json_body(request)
+    if isinstance(payload, JSONResponse):
+        return payload
+    conn = db.connect()
+    try:
+        # 会话里存的是 user_id（见 auth_service.create_session），不是 id。
+        auth_service.change_password(
+            conn,
+            user.get("user_id") or user.get("id"),
+            payload.get("current_password"),
+            payload.get("new_password"),
+        )
+    except ValueError as exc:
+        return _error(request, "VALIDATION_ERROR", str(exc))
+    finally:
+        conn.close()
+    return JSONResponse({"ok": True, "message": "密码已修改"})
+
+
 def _tenant(request: Request) -> str:
     user = getattr(request.state, "user", None)
     if user and user.get("tenant_id"):
@@ -2304,6 +2328,7 @@ def create_app() -> Starlette:
         Route("/login", login_page),
         Route("/login", login_submit, methods=["POST"]),
         Route("/logout", logout, methods=["POST"]),
+        Route(f"{settings.api_prefix}/auth/change-password", change_password, methods=["POST"]),
         Route("/", dashboard),
         Route("/studio", studio_page),
         Route("/settings", _page("settings.html", "monitor")),
