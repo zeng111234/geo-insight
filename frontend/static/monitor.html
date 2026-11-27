@@ -6,6 +6,7 @@
 <link rel="stylesheet" href="/static/theme.css" />
 <link rel="stylesheet" href="/static/app.css" />
 <script src="/static/app.js"></script>
+<script src="/static/markdown.js"></script>
 <title>GEO Insight · 问题监控</title>
 <style>
   /* 让工作台撑满可视高度：内容少时面板也要到底，否则下方会露出大片页面底色 */
@@ -790,7 +791,7 @@
       var when = c.published_at_unknown ? "发布时间未知" : String(c.published_at || "").slice(0, 10);
       return '<div class="cite-item">' +
         '<div class="top"><span class="idx">' + (i + 1) + ".</span>" +
-        '<a href="' + esc(c.url) + '" target="_blank" rel="noopener">' + esc(c.media_name || c.domain) + "</a></div>" +
+        citationLinkHtml(c.url, c.media_name || c.domain, { rel: "noopener" }) + "</div>" +
         '<div class="sub">' + esc(c.domain) + " · " + esc(TYPE_TEXT[c.media_type] || c.media_type) +
         " · " + esc(when) + "</div></div>";
     }).join("");

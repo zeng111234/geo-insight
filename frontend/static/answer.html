@@ -156,7 +156,7 @@ function renderCitations(citations) {
       <td><span class="tag">${esc(c.media_type)}</span></td>
       <td>${c.owner_type === "brand" ? "本品牌" : c.owner_type === "competitor" ? "竞品" : "媒体"}</td>
       <td>${c.published_at_unknown ? '<span class="tag warn">未知</span>' : esc((c.published_at || "").slice(0, 10))}</td>
-      <td><a href="${esc(c.url)}" target="_blank" rel="noreferrer">打开</a></td>
+      <td>${citationLinkHtml(c.url, "打开")}</td>
     </tr>`).join("")}</tbody></table></div>`;
 }
 

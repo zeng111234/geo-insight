@@ -6,6 +6,7 @@
 <link rel="stylesheet" href="/static/theme.css" />
 <link rel="stylesheet" href="/static/app.css" />
 <script src="/static/app.js"></script>
+<script src="/static/markdown.js"></script>
 <title>GEO Insight · 试点结案</title>
 <style>
   .verdict { border: 1px solid var(--border); border-radius: 9px; padding: 14px 16px; margin-bottom: 14px; }
@@ -175,12 +176,11 @@
       return;
     }
     var head = '<div class="evi">已发布链接：' + cm.published_urls.map(function (u) {
-      return '<a href="' + esc(u) + '" target="_blank" rel="noreferrer">' + esc(u) + "</a>";
+      return citationLinkHtml(u, u);
     }).join("、") + "<br />发布前被引 " + (before.matched_count || 0) + " 次，发布后被引 " +
       (after.matched_count || 0) + " 次。</div>";
     var samples = (after.samples || []).map(function (s) {
-      return '<div class="evi"><a href="' + esc(s.url) + '" target="_blank" rel="noreferrer">' +
-        esc(s.title || s.domain || s.url) + "</a> · " + G.modelBadge(s.model_key) + " · " +
+      return '<div class="evi">' + citationLinkHtml(s.url, s.title || s.domain || s.url) + " · " + G.modelBadge(s.model_key) + " · " +
         esc(String(s.collected_at).slice(0, 16).replace("T", " ")) + "</div>";
     }).join("");
     $("evidence").innerHTML = head + (samples || '<div class="notice" style="margin-top:8px">发布后窗口里没有匹配到这条链接：可能没被引用，也可能引用的是转载页。</div>');

@@ -6,6 +6,7 @@
 <link rel="stylesheet" href="/static/theme.css" />
 <link rel="stylesheet" href="/static/app.css" />
 <script src="/static/app.js"></script>
+<script src="/static/markdown.js"></script>
 <title>GEO Insight · 行业信源分布</title>
 <style>
   .src-grid { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 14px; align-items: stretch; }
@@ -101,8 +102,8 @@
         "<th class=\"num\">引用次数</th><th class=\"num\">占比</th><th class=\"num\">首次出现</th></tr></thead><tbody>" +
         items.map(function (u) {
           var share = detail.total_occurrences ? u.times / detail.total_occurrences : null;
-          return "<tr><td class=\"urlcell\"><a class=\"plain\" href=\"" + esc(u.url) + "\" target=\"_blank\" rel=\"noreferrer\">" +
-            esc(u.media_name || u.domain || u.url) + "</a><div class=\"muted mono\">" + esc(u.domain || "") + "</div></td>" +
+          return "<tr><td class=\"urlcell\">" + citationLinkHtml(u.url, u.media_name || u.domain || u.url) +
+            "<div class=\"muted mono\">" + esc(u.domain || "") + "</div></td>" +
             "<td><span class=\"tag\">" + esc(u.media_type || "未知") + "</span></td>" +
             "<td class=\"num\">" + G.num(u.times) + "</td><td class=\"num\">" + G.pct(share) + "</td>" +
             "<td class=\"num\">" + esc((u.first_seen || "").slice(0, 10) || "—") + "</td></tr>";

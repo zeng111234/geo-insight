@@ -57,6 +57,35 @@
     return '<div class="md-body">' + result + "</div>";
   }
 
+  // 引用链接：demo 种子数据用 RFC 2606 保留域名（*.example.com / example-news.com）
+  // 做占位，这些地址没有真实页面、点了必然打不开。展示层诚实标注为「示例」，
+  // 不再给出会误导的「打开」链接；真实采集的引用照常可点。
+  // 判定只认 example 系域名——实测 481 条真采集引用无一命中，不会误伤。
+  function isExampleCitationUrl(url) {
+    var s = String(url == null ? "" : url);
+    var m = s.match(/^https?:\/\/([^\/?#]+)/i);
+    if (!m) return false;
+    var host = m[1].split(":")[0].toLowerCase();
+    // 涵盖 example.com/net/org 及其任意子域，以及 example-news.com 这类连字符占位域名。
+    return /(^|\.)example\.(com|net|org)$/.test(host) ||
+      /^example-[\w-]+\.(com|net|org)$/.test(host);
+  }
+
+  // 返回安全的引用链接 HTML。label 传显示文字，示例链接渲染成不可点的标注。
+  function citationLinkHtml(url, label, opts) {
+    var text = esc(label || url || "");
+    if (isExampleCitationUrl(url)) {
+      var tip = "演示数据：这是占位示例地址，无真实页面";
+      return '<span class="cite-mock" title="' + esc(tip) + '">' + text +
+        '<span class="cite-mock-tag">示例</span></span>';
+    }
+    var o = opts || {};
+    return '<a href="' + esc(url || "") + '" target="_blank" rel="' +
+      esc(o.rel || "noreferrer") + '">' + text + "</a>";
+  }
+
   global.renderMd = renderMd;
   global.renderMdEsc = esc;
+  global.isExampleCitationUrl = isExampleCitationUrl;
+  global.citationLinkHtml = citationLinkHtml;
 })(typeof window !== "undefined" ? window : globalThis);

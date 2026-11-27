@@ -6,6 +6,7 @@
 <link rel="stylesheet" href="/static/theme.css" />
 <link rel="stylesheet" href="/static/app.css" />
 <script src="/static/app.js"></script>
+<script src="/static/markdown.js"></script>
 <title>GEO Insight · 任务发布</title>
 <style>
   .pub-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 9px 14px; border-bottom: 1px solid var(--border); }
@@ -233,8 +234,7 @@
       var hitText = "AI 引用我方文章：发布后 " + (afterHit.matched_count || 0) + " 次 / " +
         (afterHit.matched_answers || 0) + " 条答案（发布前 " + (beforeHit.matched_count || 0) + " 次）";
       var samples = (afterHit.samples || []).slice(0, 3).map(function (s) {
-        return '<a href="' + esc(s.url) + '" target="_blank" rel="noreferrer">' +
-          esc(s.title || s.domain || s.url) + "</a> " +
+        return citationLinkHtml(s.url, s.title || s.domain || s.url) + " " +
           '<span class="muted">' + G.modelBadge(s.model_key) + " · " +
           esc(String(s.collected_at).slice(0, 16).replace("T", " ")) + "</span>";
       }).join("<br />");
