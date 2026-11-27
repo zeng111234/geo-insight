@@ -146,6 +146,15 @@
     };
   }
   document.addEventListener("click", function (e) {
+    // 跨页联动：跳内容工作室时带上当前监控对象，进去自动选中，不用重选。
+    // 在 click 阶段同步改 href，导航前生效；兼容动态生成的卡片链接（tasks 页）。
+    var studioLink = e.target && e.target.closest ? e.target.closest('a[href="/studio"]') : null;
+    if (studioLink) {
+      var sel = $("tracker");
+      var tid = sel && sel.value;
+      if (tid) studioLink.setAttribute("href", "/studio?tracker=" + encodeURIComponent(tid));
+      return; // 让链接照常跳转，不再走下面的分页处理
+    }
     var jump = e.target && e.target.closest ? e.target.closest("[data-pager-jump]") : null;
     if (jump && !jump.disabled) {
       var jid = jump.getAttribute("data-pager-jump");

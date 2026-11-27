@@ -193,6 +193,12 @@ function renderChat(d) {
 function render(d) {
   $("crumb").textContent = `${d.tracker_name} · ${d.model_key} · ${d.collected_at.slice(0, 10)}`;
   document.title = `GEO Insight · ${d.question_text.slice(0, 18)}`;
+  // 跨页联动：答案详情属于某监控对象，侧栏跳工作室时带上它，进去自动选中。
+  if (d.tracker_id) {
+    document.querySelectorAll('a[href="/studio"]').forEach(function (a) {
+      a.setAttribute("href", "/studio?tracker=" + encodeURIComponent(d.tracker_id));
+    });
+  }
   const blocks = (d.blocks || []).filter((b) => b.list_index !== null);
   $("content").innerHTML = `
     <div class="grid side" style="align-items:start">

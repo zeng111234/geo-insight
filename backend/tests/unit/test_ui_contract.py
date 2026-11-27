@@ -733,5 +733,22 @@ class MultiChannelAccountContractTest(unittest.TestCase):
         self.assertIn("同一平台账号共用本机浏览器登录态", html, "没讲清共用登录态的边界")
 
 
+class CrossPageLinkageContractTest(unittest.TestCase):
+    """跨页联动：跳内容工作室带 tracker 上下文（app.js 全局 + answer 页单独处理）。"""
+
+    def test_app_js_links_studio_with_tracker(self):
+        js = (PROJECT_ROOT / "frontend" / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('a[href="/studio"]', js, "app.js 没拦截跳工作室的链接")
+        self.assertIn('"/studio?tracker=" + encodeURIComponent(tid)', js, "没把当前对象拼进 URL")
+        self.assertIn('var sel = $("tracker")', js, "没读当前页面的 tracker 下拉")
+
+    def test_answer_page_links_studio_with_tracker(self):
+        # answer.html 不引入 app.js，必须自己处理侧栏链接
+        html = (PROJECT_ROOT / "frontend" / "static" / "answer.html").read_text(encoding="utf-8")
+        self.assertIn('a[href="/studio"]', html, "答案详情没处理跳工作室链接")
+        self.assertIn("d.tracker_id", html, "没用答案所属对象做联动")
+        self.assertIn('"/studio?tracker=" + encodeURIComponent(d.tracker_id)', html, "侧栏链接没带对象")
+
+
 if __name__ == "__main__":
     unittest.main()
