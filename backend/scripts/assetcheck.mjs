@@ -3,7 +3,7 @@
 // 用法：GEO_BASE=http://127.0.0.1:8149 GEO_TRACKER=<id> node assetcheck.mjs
 const BASE = process.env.GEO_BASE || "http://127.0.0.1:8149";
 const PASSWORD = process.env.GEO_PASSWORD || "admin123";
-const EMAIL = process.env.GEO_EMAIL || "demo@example.com";
+const EMAIL = process.env.GEO_EMAIL || "admin";
 const TRACKER = process.env.GEO_TRACKER || "d3aae9ce-cb61-468a-9ab2-51d2f4d28bf1";
 const PNG = Buffer.from("89504e470d0a1a0a" + "00".repeat(32), "hex");
 

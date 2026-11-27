@@ -70,7 +70,7 @@ python backend/run.py
 
 | 项 | 值 |
 |---|---|
-| 账号 | `demo@example.com`（登录页已预填） |
+| 账号 | `admin`（登录页已预填） |
 | 密码 | `admin123`（**演示默认值**，启动日志会打印） |
 | 覆盖方式 | `GEO_ADMIN_PASSWORD` / `GEO_ADMIN_EMAIL` / `GEO_SESSION_HOURS`（默认 12 小时） |
 | 退出 | 侧栏底部「退出登录」 |

@@ -42,7 +42,7 @@ try {
   // 检测到登录页就用演示账号登录再回工作室，鉴权/免鉴权两种环境都能跑。
   if (await ev(`location.pathname`) === "/login") {
     await ev(`(function(){
-      document.querySelector('input[name=email]').value='demo@example.com';
+      document.querySelector('input[name=email]').value='admin';
       document.querySelector('input[name=password]').value='admin123';
       document.querySelector('form').submit(); return true; })()`);
     await sleep(2200);

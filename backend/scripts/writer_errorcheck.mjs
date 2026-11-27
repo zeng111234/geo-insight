@@ -4,7 +4,7 @@
 
 const BASE = process.env.GEO_BASE || "http://127.0.0.1:8139";
 const PASSWORD = process.env.GEO_PASSWORD || "admin123";
-const EMAIL = process.env.GEO_EMAIL || "demo@example.com";
+const EMAIL = process.env.GEO_EMAIL || "admin";
 const TRACKER = process.env.GEO_TRACKER || "d3aae9ce-cb61-468a-9ab2-51d2f4d28bf1";
 // 主库里真实存在的、但不属于惠策对象的演示问题 id（辽征试点下的题）。
 const FOREIGN_QUESTION = process.env.GEO_FOREIGN_Q || "";

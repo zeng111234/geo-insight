@@ -16,7 +16,7 @@ function send(m, p = {}) { const mid = ++id; ws.send(JSON.stringify({ id: mid, m
 async function ev(e) { const r = await send("Runtime.evaluate", { expression: e, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error("浏览器执行失败: " + String((r.exceptionDetails.exception?.description) || r.exceptionDetails.text).split("\n")[0].slice(0, 160)); return r.result.value; }
 const results = [];
 const check = (ok, label, extra = "") => { results.push(ok); console.log(`${ok ? "PASS" : "FAIL"}  ${label}${extra ? ` (${extra})` : ""}`); };
-const nav = async (path) => { await send("Page.navigate", { url: BASE + path }); await sleep(2600); if (await ev(`location.pathname`) === "/login") { await ev(`(function(){document.querySelector('input[name=email]').value='demo@example.com';
+const nav = async (path) => { await send("Page.navigate", { url: BASE + path }); await sleep(2600); if (await ev(`location.pathname`) === "/login") { await ev(`(function(){document.querySelector('input[name=email]').value='admin';
   document.querySelector('input[name=password]').value='admin123';document.querySelector('form').submit();return true})()`); await sleep(1800); await send("Page.navigate", { url: BASE + path }); await sleep(2600); } };
 try {
   ws = new WebSocket(await target());

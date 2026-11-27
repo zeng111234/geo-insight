@@ -9,7 +9,7 @@
 import { existsSync } from "node:fs";
 
 const BASE = process.argv[2] || "http://127.0.0.1:8123";
-const EMAIL = "demo@example.com";
+const EMAIL = "admin";
 const PASSWORD = "admin123";
 let cookie = "", csrf = "";
 

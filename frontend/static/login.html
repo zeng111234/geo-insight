@@ -12,7 +12,7 @@
   .login-card h1 { font-size: var(--fs-h1); margin: 0 0 2px; color: var(--text-strong); }
   .login-card .sub { margin: 0 0 18px; font-size: var(--fs-meta); color: var(--muted); }
   .login-card label { display: block; font-size: var(--fs-meta); color: var(--muted); margin-bottom: 12px; }
-  .login-card input[type="email"], .login-card input[type="password"] { width: 100%; margin-top: 5px; }
+  .login-card input[type="text"], .login-card input[type="password"] { width: 100%; margin-top: 5px; }
   .login-card button { width: 100%; margin-top: 4px; }
   .login-error { margin: 0 0 14px; padding: 7px 10px; border-radius: 6px; font-size: var(--fs-meta);
     color: var(--red-ink); background: var(--red-tint); border: 1px solid var(--red-line); }
@@ -26,8 +26,8 @@
   {{error}}
   <form method="post" action="/login">
     <input type="hidden" name="next" value="{{next}}">
-    <label>邮箱
-      <input type="email" name="email" value="{{email}}" required autocomplete="username">
+    <label>账号
+      <input type="text" name="email" value="{{email}}" required autocomplete="username">
     </label>
     <label>密码
       <input type="password" name="password" required autocomplete="current-password" autofocus>
@@ -35,7 +35,7 @@
     <button class="primary" type="submit">登录</button>
   </form>
   <p class="login-hint">
-    这是本地演示环境：邮箱已填好，密码见启动时终端打印的提示。输入后点「登录」即可进入工作台。
+    这是本地演示环境：账号已填好，密码见启动时终端打印的提示。输入后点「登录」即可进入工作台。
   </p>
 </main>
 </body>

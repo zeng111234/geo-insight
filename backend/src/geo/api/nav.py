@@ -215,7 +215,7 @@ def render_login(static_dir: Path | None, next_url: str, email: str, error: bool
             + ' 秒；锁定期内正确密码也无法登录，请稍后再试</p>'
         )
     elif error:
-        message = '<p class="login-error">邮箱或密码不正确</p>'
+        message = '<p class="login-error">账号或密码不正确</p>'
     else:
         message = ""
     return HTMLResponse(

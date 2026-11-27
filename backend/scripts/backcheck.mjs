@@ -39,7 +39,7 @@ async function ev(e) {
 async function login() {
   await send("Page.navigate", { url: BASE + "/" }); await sleep(2400);
   if (await ev(`location.pathname`) === "/login") {
-    await ev(`(function(){document.querySelector('input[name=email]').value='demo@example.com';
+    await ev(`(function(){document.querySelector('input[name=email]').value='admin';
       document.querySelector('input[name=password]').value='admin123';
       document.querySelector('form').submit();return true})()`);
     await sleep(2000);
@@ -89,7 +89,7 @@ try {
   await send("Page.navigate", { url: "about:blank" }); await sleep(400);
   await send("Page.navigate", { url: BASE + "/answer/" + ANSWER }); await sleep(2600);
   if (await ev(`location.pathname`) === "/login") {
-    await ev(`(function(){document.querySelector('input[name=email]').value='demo@example.com';
+    await ev(`(function(){document.querySelector('input[name=email]').value='admin';
       document.querySelector('input[name=password]').value='admin123';
       document.querySelector('form').submit();return true})()`);
     await sleep(2000);

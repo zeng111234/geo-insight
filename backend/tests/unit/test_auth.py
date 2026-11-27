@@ -167,6 +167,12 @@ class AdminPasswordCliContractTest(unittest.TestCase):
         self.assertIn("auth_service.verify_password", self.src, "写完没回读校验")
         self.assertIn("UPDATE app_user SET password_hash", self.src, "没改密码列")
 
+    def test_rename_account_has_readback_and_collision_guard(self):
+        """改账号名：显式入口 + 占用检查 + 回读，旧账号立即失效。"""
+        self.assertIn("--rename-to", self.src, "缺显式改账号入口")
+        self.assertIn("UPDATE app_user SET email", self.src, "没改账号列")
+        self.assertIn("已被占用", self.src, "缺账号占用检查，会把两个账号改成同值")
+
     def test_does_not_print_secret(self):
         self.assertNotIn("print(args.set)", self.src, "不能回显新密码")
 

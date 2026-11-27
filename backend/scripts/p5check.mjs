@@ -67,7 +67,7 @@ try {
   // 自动登录后再继续；余额也在浏览器里 fetch（带 cookie），不用 Node fetch（会 401）。
   if (await evaluate(`location.pathname`) === "/login") {
     await evaluate(`(function(){
-      document.querySelector('input[name=email]').value='demo@example.com';
+      document.querySelector('input[name=email]').value='admin';
       document.querySelector('input[name=password]').value='admin123';
       document.querySelector('form').submit(); return true; })()`);
     await sleep(2200);

@@ -9,7 +9,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 const BASE = process.env.GEO_BASE || "http://127.0.0.1:8123";
 const PORT = Number(process.env.GEO_CDP_PORT || 9531);
-const EMAIL = process.env.GEO_EMAIL || "demo@example.com";
+const EMAIL = process.env.GEO_EMAIL || "admin";
 const PASSWORD = process.env.GEO_PASSWORD || "admin123";
 const CHROME = ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
   "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"].filter(existsSync)[0];

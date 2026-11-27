@@ -47,7 +47,8 @@ class Settings:
     # 默认开启。只在自动化检查（页面契约 / 浏览器 DOM / 分页行为）时显式关掉，
     # 见 README「验证」一节；业务代码不读这个开关去做别的事。
     auth_required: bool = os.getenv("GEO_AUTH_REQUIRED", "1") != "0"
-    admin_email: str = os.getenv("GEO_ADMIN_EMAIL", "demo@example.com")
+    # 登录账号（表单字段名沿用 email，UI 文案已改「账号」；值可以是 admin 这种非邮箱形式）
+    admin_email: str = os.getenv("GEO_ADMIN_EMAIL", "admin")
     # 演示默认密码。真实使用必须用环境变量覆盖，README 里写明了。
     admin_password: str = os.getenv("GEO_ADMIN_PASSWORD", DEMO_ADMIN_PASSWORD)
     session_hours: int = int(os.getenv("GEO_SESSION_HOURS", "12"))

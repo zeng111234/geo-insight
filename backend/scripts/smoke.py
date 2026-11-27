@@ -34,7 +34,7 @@ TRACKER = "11111111-1111-1111-1111-111111111111"
 ART_PUBLISHED = "55555555-5555-5555-5555-555555555551"
 ART_DRAFT = "55555555-5555-5555-5555-555555555552"
 DB = Path(tempfile.gettempdir()) / "geo_smoke.db"
-ADMIN_EMAIL = os.getenv("GEO_ADMIN_EMAIL", "demo@example.com")
+ADMIN_EMAIL = os.getenv("GEO_ADMIN_EMAIL", "admin")
 ADMIN_PASSWORD = "smoke-pass-123"
 
 # 登录一次，后续所有请求自动带 cookie（install_opener 对所有 urlopen 生效）

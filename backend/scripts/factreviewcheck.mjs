@@ -3,7 +3,7 @@
 // 用法：GEO_BASE=http://127.0.0.1:8145 GEO_ARTICLE=<id> GEO_FACT=<id> node factreviewcheck.mjs
 const BASE = process.env.GEO_BASE || "http://127.0.0.1:8145";
 const PASSWORD = process.env.GEO_PASSWORD || "admin123";
-const EMAIL = process.env.GEO_EMAIL || "demo@example.com";
+const EMAIL = process.env.GEO_EMAIL || "admin";
 const ARTICLE = process.env.GEO_ARTICLE || "";
 const FACT = process.env.GEO_FACT || "";
 

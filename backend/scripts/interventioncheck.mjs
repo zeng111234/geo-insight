@@ -20,7 +20,7 @@ async function openHealth() {
   await send("Page.navigate", { url: BASE + "/monitor?tab=health" });
   await sleep(3000);
   if (await ev(`location.pathname`) === "/login") {
-    await ev(`(function(){document.querySelector('input[name=email]').value='demo@example.com';
+    await ev(`(function(){document.querySelector('input[name=email]').value='admin';
       document.querySelector('input[name=password]').value='admin123';
       document.querySelector('form').submit();return true})()`);
     await sleep(2200);

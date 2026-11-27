@@ -258,7 +258,7 @@ def seed(include_demo_publications: bool = True) -> dict:
         conn.execute(
             """INSERT INTO app_user(id, tenant_id, email, display_name, role, status, created_at)
                VALUES (?, ?, ?, ?, 'admin', 'active', ?)""",
-            (uid(), TENANT, "demo@example.com", "演示用户", now),
+            (uid(), TENANT, "admin", "演示用户", now),
         )
         conn.execute(
             "INSERT INTO brand(id, tenant_id, name, industry, region, created_at) VALUES (?, ?, ?, ?, ?, ?)",
