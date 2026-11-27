@@ -565,6 +565,7 @@ node scripts/t3importcheck.mjs                                # 7 条 CDP 真点
 node scripts/seed_demo_profile.mjs                            # 给演示对象录入标注「演示」的台账+表一二三（幂等；落地页立即有内容）
 node scripts/seed_demo_assets.mjs                             # 给演示对象上传10张标注「演示占位图·非真实照片」的图（幂等；达标清单可见）
 node scripts/seededprofilecheck.mjs                           # 8 条 CDP 真点：演示资料全链验收——落地页/达标清单/台账回显串通
+node scripts/reset_demo_profile.mjs                           # 8 条 CDP 真点：回滚演示资料到诚实空态——删demo_资产+PATCH null清台账，保留其它键（seed的逆操作）
 node scripts/interventioncheck.mjs                            # 9 条 CDP 真点：采集健康页人工干预跟进记录——添加/刷新仍在/删除，存 settings.interventions（SOP缺口4）
 node scripts/loopcheck.mjs                                    # 7 条 CDP 真点：业务闭环（机会页写这篇→正确对象建草稿→演示对象不受影响）
 node scripts/freshcheck.mjs                                   # 服务/工作区代码版本一致性（旧进程假红灯的机器判据）

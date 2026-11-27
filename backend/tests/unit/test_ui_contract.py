@@ -636,6 +636,21 @@ class ServiceLedgerContractTest(unittest.TestCase):
         self.assertIn("REVERSAL", billing, "失败必须冲正")
         self.assertIn("credits_domain.SPEND", billing, "试点未预充要用 record(SPEND)，不能用 spend() 挡住")
 
+    def test_demo_reset_is_safe_and_reversible(self):
+        """演示资料回滚：只清演示对象、深合并传 null 覆盖、只删 demo_ 资产、保留其它键。"""
+        p = PROJECT_ROOT / "backend" / "scripts" / "reset_demo_profile.mjs"
+        self.assertTrue(p.exists(), "缺回滚脚本——seed 可复现但不可回滚，承诺没兑现")
+        src = p.read_text(encoding="utf-8")
+        self.assertIn("11111111-1111-1111-1111-111111111111", src, "回滚必须锁定演示对象")
+        self.assertNotIn("78212285", src, "回滚脚本绝不能出现真实试点对象")
+        # 深合并传 {} 会保留原值，只有 null 能清空——这是回滚能否生效的关键
+        self.assertIn("service:null,assets:null", src, "必须用 null 覆盖，传 {} 清不掉")
+        self.assertIn("demo_", src, "资产清理必须限定 demo_ 前缀，不能误删其它资产")
+        self.assertIn("otherKeys", src, "必须验证 settings 其它键未被误删")
+        # 落地页读 null 靠 isinstance(dict) 守护，不能让回滚后页面崩
+        site = (PROJECT_ROOT / "backend" / "src" / "geo" / "services" / "site_service.py").read_text(encoding="utf-8")
+        self.assertIn('isinstance(settings.get("service"), dict)', site, "落地页必须守护 null，否则回滚后 500")
+
 
 if __name__ == "__main__":
     unittest.main()
