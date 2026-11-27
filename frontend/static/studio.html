@@ -194,27 +194,39 @@
   .channel .acct { color:var(--accent-ink); font-weight:600; }
   .channel .del { border:none; background:none; color:var(--muted); cursor:pointer; font-size:var(--fs-label); padding:2px 5px; }
   .channel .del:hover { color:var(--red-ink); }
-  .channels { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 9px; }
-  .channel { display: flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; background: var(--subtle); }
-  .channel .name { font-weight: 500; color: var(--text-strong); }
+  /* 发布通道：一行一个平台，横向对齐。此前 4 列卡片在 ~700px 宽下把文本列
+     挤到几十像素，平台名和检测附注逐字竖排、卡片虚高到 150px——视觉上就是
+     "臃肿"。表格行让默认可见的 4 个平台压到 ~140px 总高，信息还更清楚。 */
+  .channels { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .channel { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto;
+    align-items: center; gap: 9px; padding: 7px 10px; border: 0;
+    border-bottom: 1px solid var(--border); background: var(--panel); }
+  .channel:last-child { border-bottom: 0; }
+  .channel:nth-child(even) { background: var(--subtle); }
+  .channel .name { font-weight: 600; color: var(--text-strong);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .channel .state { font-size: var(--fs-caption); padding: 1px 7px; border-radius: 999px; }
   .channel .state.connected { color: var(--green-ink); background: var(--green-tint); }
   .channel .state.disconnected { color: #5f6a7d; background: var(--neutral-tint); }
   .channel .state.expired { color: var(--amber-ink); background: var(--amber-tint); }
-  .channel .actions { margin-left: auto; display: flex; align-items: center; gap: 6px;
-    white-space: nowrap; } /* 检测/连接按钮不因长附注换行 */
+  .channel .actions { margin-left: 0; display: flex; align-items: center; gap: 6px;
+    justify-content: flex-end; white-space: nowrap; }
   .channel .actions button { white-space: nowrap; }
-  .channel > div:nth-child(2) { min-width: 0; } /* 文本列可收缩，长 URL 不撑爆卡片 */
-  .channel .acct-count { color: var(--accent-ink); font-size: var(--fs-caption); margin-left: 6px; }
+  /* 文本列：平台名固定宽 + 账号下拉自适应；长 URL 不撑爆行 */
+  .channel > div:nth-child(2) { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .channel > div:nth-child(2) > .name { flex: 0 0 86px; }
+  .channel .acct-count { color: var(--accent-ink); font-size: var(--fs-caption); margin-left: 4px; }
+  /* 检测附注默认不占行高，全文挪到平台名 title 悬停看 */
+  .channel .article-cell-muted { display: none; }
   /* 同平台多账号下拉：选哪个账号发布，不用堆卡片 */
-  .channel .account-pick { margin: 4px 0; max-width: 100%; padding: 2px 6px;
+  .channel .account-pick { flex: 1 1 130px; max-width: 250px; margin: 0; padding: 3px 6px;
     border: 1px solid var(--border); border-radius: 6px; background: var(--panel);
     color: var(--text); font-size: var(--fs-caption); }
   .channel label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-caption); }
   /* 分步收纳：默认只显已连接可发布渠道，其它收进「管理渠道」。DOM 全留 #channels 内，
      只按 class 显隐——E2E 依赖 #channels .channel 数全部渠道，不被收纳影响。 */
   #channels .channel:not(.is-ready) { display: none; }
-  #channels.show-all .channel { display: flex; }
+  #channels.show-all .channel { display: grid; }
   .channel-manage { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
   .channel-manage > summary { cursor: pointer; color: var(--muted); font-size: var(--fs-label); }
   .channel-manage[open] > summary { color: var(--text-strong); }
@@ -764,7 +776,8 @@ function renderChannels() {
     const acctCount = accts.length > 1 ? '<span class="acct-count">' + accts.length + " 个账号</span>" : "";
     return '<div class="channel' + (connected ? " is-ready" : "") + '" data-platform="' + esc(key) + '">' +
       '<input type="checkbox" data-platform="' + esc(key) + '"' + checked + (connected ? "" : " disabled") + " />" +
-      '<div><div class="name">' + esc(chosen.platform_name) + acctCount + "</div>" +
+      '<div><div class="name" title="' + esc(chosen.last_check_note || chosen.account_name || "") + '">' +
+      esc(chosen.platform_name) + acctCount + "</div>" +
       '<select class="account-pick" data-platform="' + esc(key) + '" aria-label="选择账号">' + opts + "</select>" +
       '<div class="article-cell-muted">' + esc(shortenCheckNote(chosen.last_check_note)) + "</div></div>" +
       '<div class="actions">' + actions.join("") + "</div></div>";

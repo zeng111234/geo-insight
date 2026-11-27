@@ -38,7 +38,7 @@ class StudioLayoutTest(unittest.TestCase):
         self.assertIn('class="channel-manage" id="channelManage"', HTML)
         self.assertIn("管理渠道与账号", HTML)
         self.assertIn('#channels .channel:not(.is-ready) { display: none; }', HTML)
-        self.assertIn("#channels.show-all .channel { display: flex; }", HTML)
+        self.assertIn("#channels.show-all .channel { display: grid; }", HTML)
         # details toggle 控制 show-all
         self.assertIn('manage.addEventListener("toggle"', HTML)
         self.assertIn('$("channels").classList.toggle("show-all", manage.open)', HTML)
@@ -66,7 +66,15 @@ class StudioLayoutTest(unittest.TestCase):
         self.assertIn("function shortenCheckNote", HTML)
         self.assertIn('s = "URL: " + m[1]', HTML)          # 只留域名丢 token
         self.assertIn("s.slice(0, 24)", HTML)              # 截断
-        self.assertIn("white-space: nowrap; } /* 检测/连接按钮不因长附注换行 */", HTML)
+        self.assertIn("white-space: nowrap;", HTML)
+        # 附注不再占行高：全文放 title，DOM 保留给 E2E 计数
+        self.assertIn(".channel .article-cell-muted { display: none; }", HTML)
+        self.assertIn('class="name" title="', HTML)
+
+    def test_publish_channels_are_compact_rows(self):
+        """一行一个平台：不能退回多列卡片，否则文本列被挤到逐字竖排。"""
+        self.assertIn("grid-template-columns: 20px minmax(0, 1fr) auto;", HTML)
+        self.assertIn("justify-content: flex-end; white-space: nowrap;", HTML)
 
     def test_publish_button_still_visible(self):
         """发布按钮与状态提示不在折叠区内，默认可见。"""
