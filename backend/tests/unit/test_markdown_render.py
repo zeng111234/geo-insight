@@ -59,6 +59,13 @@ class MarkdownRenderContractTest(unittest.TestCase):
         self.assertIn('table class="md-table"', self.md)
         self.assertIn("isSepLine(lines[i + 1])", self.md)  # 表头+分隔行检测
 
+    def test_broken_line_table_handled(self):
+        """句号被换行拆成 '。 | 广州' 残行时，表格不能被截断——两种畸形都要覆盖。"""
+        self.assertIn("function junkCell", self.md)
+        self.assertIn("function isTableDataLine", self.md)
+        # 数据行判定含标点残片分支（不能只认 | 开头）
+        self.assertIn("^[。，、；：！？,.!?;:)", self.md)
+
     def test_table_css_present(self):
         """表格样式在公共 app.css（所有页面共用），否则渲染出的表格没排版。"""
         css = (STATIC / "app.css").read_text(encoding="utf-8")

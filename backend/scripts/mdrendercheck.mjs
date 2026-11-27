@@ -8,7 +8,8 @@ const BASE = process.argv[2] || "http://127.0.0.1:8123";
 const PORT = Number(process.env.GEO_CDP_PORT || 9485);
 const CHROME = ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"].filter(existsSync)[0];
 const ANSWER_ID = "41717cb2-c49c-4802-b477-a463a4bf9102"; // 带 ### 标题和 ** 粗体的真采集答案
-const TABLE_ANSWER_ID = "feb97570-e61c-4209-8f06-6b1818977271"; // 带畸形 markdown 表格的真采集答案
+const TABLE_ANSWER_ID = "feb97570-e61c-4209-8f06-6b1818977271"; // 畸形表格（cell 拆行）
+const TABLE2_ANSWER_ID = "110c2a25-3f18-4ba7-8f75-02450a3af43a"; // 畸形表格（句号被换行拆出成 "。 | 广州" 残行）
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const chrome = spawn(CHROME, ["--headless=new", "--disable-gpu", "--no-sandbox",
   `--remote-debugging-port=${PORT}`, `--user-data-dir=${process.env.TEMP}/geo-mdrender-cdp-${Date.now()}`, "about:blank"], { stdio: "ignore" });
@@ -83,6 +84,31 @@ try {
   check(tbl.firstCompany.indexOf("泓动") >= 0, "首行数据正确归位", tbl.firstCompany);
   check(tbl.rawPipe === false, "DOM 无残留裸 | 标记", String(tbl.rawPipe));
   check(tbl.hasStrong === true, "表格内 **粗体** 仍渲染", String(tbl.hasStrong));
+
+  // 2c) 第二种畸形：句号被换行拆成 "。 | 广州" 残行，表格不能被截断、数据不能漏
+  await ensureLogin("/answer/" + TABLE2_ANSWER_ID);
+  const tbl2 = await ev(`(function(){
+    var b=document.querySelector('.bubble.ai');
+    if(!b)return {err:'no bubble'};
+    var t=b.querySelector('table.md-table');
+    var text=b.textContent;
+    return {
+      hasTable:!!t,
+      thCount:t?t.querySelectorAll('th').length:0,
+      rows:t?t.querySelectorAll('tbody tr').length:0,
+      tdCount:t?t.querySelectorAll('td').length:0,
+      hasCity:text.indexOf('广州（总部）')>=0,
+      hasLast:text.indexOf('大洋GEO')>=0,
+      rawPipe:/<div>\\s*[。.]?\\s*\\|/.test(b.innerHTML),
+      cityInTable:t?t.textContent.indexOf('广州（总部）')>=0:false
+    };
+  })()`);
+  check(tbl2.hasTable === true, "句号残行表格渲染成真 <table>", JSON.stringify(tbl2).slice(0, 100));
+  check(tbl2.thCount === 3 && tbl2.tdCount === 36 && tbl2.rows === 12,
+    "句号残行表格 3 列 12 行数据完整", `th=${tbl2.thCount} td=${tbl2.tdCount} rows=${tbl2.rows}`);
+  check(tbl2.cityInTable === true && tbl2.hasLast === true,
+    "所在地列与末行数据都在表格内", `city=${tbl2.cityInTable} last=${tbl2.hasLast}`);
+  check(tbl2.rawPipe === false, "无残留裸 | 句号残行", String(tbl2.rawPipe));
 
   // 3) 首页助手仍正常（公共函数没弄坏）
   await ensureLogin("/");

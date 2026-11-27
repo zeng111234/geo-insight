@@ -33,6 +33,11 @@
     var cells = splitCells(line);
     return cells.length > 0 && cells.every(function (c) { return /^:?-{3,}:?$/.test(c); });
   }
+  // 流式输出常把句子的句号单独换行，形成 "。 | 广州" 这种残行——第一个 cell 是
+  // 上一句的标点残片，不是表格内容，丢掉；后面的 cell 才是真实数据列。
+  function junkCell(c) {
+    return c === "" || /^[。，、；：！？,.!?;:)\]]+$/.test(c);
+  }
   var BOLD_RE = /\*\*(.+?)\*\*/g;
   function inlineBold(s) { return s.replace(BOLD_RE, "<strong>$1</strong>"); }
 
@@ -56,11 +61,16 @@
         var n = header.length;
         var j = i + 2; // 跳过表头+分隔行
         var rows = [], cur = [];
-        for (; j < lines.length && /^\s*\|/.test(lines[j]); j++) {
+        // 数据行：以 | 开头，或以标点残片开头紧跟 |（句号被换行拆出的 "。 | 广州"）。
+        // 其它正文行（即使偶尔含 | 字符）一律结束表格，避免误吞正文。
+        function isTableDataLine(s) {
+          return /^\s*\|/.test(s) || /^\s*[。，、；：！？,.!?;:)\]]+\s*\|/.test(s);
+        }
+        for (; j < lines.length && isTableDataLine(lines[j]); j++) {
           var cells = splitCells(lines[j]);
           for (var ci = 0; ci < cells.length; ci++) {
             var v = cells[ci];
-            if (v === "") continue; // 孤立的空 cell 忽略
+            if (junkCell(v)) continue; // 空 cell / 标点残片忽略
             cur.push(v);
             if (cur.length === n) { rows.push(cur); cur = []; }
           }
