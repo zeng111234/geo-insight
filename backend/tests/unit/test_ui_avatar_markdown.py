@@ -61,11 +61,13 @@ class AssistantMarkdownContractTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.html = INDEX.read_text(encoding="utf-8")
+        # renderMd 已抽到公共 markdown.js（答案详情页也要用），不再内联在 index.html。
+        cls.md = (STATIC / "markdown.js").read_text(encoding="utf-8")
 
     def test_render_md_exists_and_escapes_first(self):
-        """renderMd 先 esc 转义再替换——XSS 防线的顺序不能反。"""
-        self.assertIn("function renderMd(text)", self.html)
-        self.assertIn("var out = esc(text);", self.html)
+        """公共 renderMd 先 esc 转义再替换——XSS 防线的顺序不能反。"""
+        self.assertIn("function renderMd(text)", self.md)
+        self.assertIn("var out = esc(text);", self.md)
 
     def test_assistant_reply_uses_render_md(self):
         """助手正文走 renderMd，不能退回裸 esc(m.text)。"""
@@ -76,11 +78,11 @@ class AssistantMarkdownContractTest(unittest.TestCase):
         self.assertIn(": esc(m.text);", self.html)
 
     def test_markdown_subset_present(self):
-        """标题/列表/粗体/行内码四类替换规则都在。"""
-        self.assertIn('#{1,3}', self.html)          # 标题
-        self.assertIn('[-*]', self.html)            # 列表
-        self.assertIn('\\*\\*(.+?)\\*\\*', self.html)  # 粗体
-        self.assertIn("`([^`]+)`", self.html)       # 行内码
+        """标题/列表/粗体/行内码四类替换规则都在公共文件里。"""
+        self.assertIn('#{1,6}', self.md)            # 标题
+        self.assertIn('[-*]', self.md)              # 列表
+        self.assertIn('\\*\\*(.+?)\\*\\*', self.md)    # 粗体
+        self.assertIn("`([^`]+)`", self.md)         # 行内码
 
 
 if __name__ == "__main__":

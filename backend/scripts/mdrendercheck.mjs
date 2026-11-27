@@ -1,0 +1,89 @@
+// 公共 markdown 渲染 E2E：答案详情页的真实采集答案 + 首页助手都用 markdown.js。
+// 答案正文是真实采集证据——渲染只改显示排版（#/**/列表→标题/粗体/列表），
+// 不改原文内容。这里验证两处都渲染、DOM 无残留标记、正文内容没丢、XSS 被挡。
+// 用法：node backend/scripts/mdrendercheck.mjs [BASE]
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+const BASE = process.argv[2] || "http://127.0.0.1:8123";
+const PORT = Number(process.env.GEO_CDP_PORT || 9485);
+const CHROME = ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"].filter(existsSync)[0];
+const ANSWER_ID = "41717cb2-c49c-4802-b477-a463a4bf9102"; // 带 ### 标题和 ** 粗体的真采集答案
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const chrome = spawn(CHROME, ["--headless=new", "--disable-gpu", "--no-sandbox",
+  `--remote-debugging-port=${PORT}`, `--user-data-dir=${process.env.TEMP}/geo-mdrender-cdp-${Date.now()}`, "about:blank"], { stdio: "ignore" });
+async function target() { for (let i = 0; i < 60; i++) { try { const r = await fetch(`http://127.0.0.1:${PORT}/json/list`); const l = await r.json(); const p = l.find((t) => t.type === "page"); if (p) return p.webSocketDebuggerUrl; } catch {} await sleep(250); } throw Error("no cdp"); }
+let id = 0; const pending = new Map(); const jsErrors = []; let ws;
+function send(m, p = {}) { const mid = ++id; ws.send(JSON.stringify({ id: mid, method: m, params: p })); return new Promise((res, rej) => pending.set(mid, { resolve: res, reject: rej })); }
+async function ev(e) { const r = await send("Runtime.evaluate", { expression: e, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) { const d = r.exceptionDetails.exception?.description || r.exceptionDetails.text || "?"; throw new Error("浏览器执行失败: " + String(d).split("\n")[0].slice(0, 160)); } return r.result.value; }
+const results = [];
+const check = (ok, label, extra = "") => { results.push(ok); console.log(`${ok ? "PASS" : "FAIL"}  ${label}${extra ? ` (${extra})` : ""}`); };
+async function ensureLogin(path) {
+  await send("Page.navigate", { url: BASE + path });
+  await sleep(2600);
+  if (await ev(`location.pathname`) === "/login") {
+    await ev(`(function(){document.querySelector('input[name=email]').value='demo@example.com';document.querySelector('input[name=password]').value='geo-demo-2026';document.querySelector('form').submit();return true})()`);
+    await sleep(2200);
+    await send("Page.navigate", { url: BASE + path });
+    await sleep(2600);
+  }
+}
+try {
+  ws = new WebSocket(await target());
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+  ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.method === "Runtime.exceptionThrown") { const d = m.params?.exceptionDetails; jsErrors.push(String(d?.exception?.description || d?.text || "js error").split("\n")[0]); } if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); p.resolve(m.result); } };
+  await send("Page.enable"); await send("Runtime.enable");
+
+  // 1) 公共函数已加载
+  await ensureLogin("/");
+  check(await ev(`typeof renderMd === 'function'`) === true, "公共 renderMd 已加载", "");
+
+  // 2) 答案详情页：真采集答案的 markdown 被渲染
+  await ensureLogin("/answer/" + ANSWER_ID);
+  const ans = await ev(`(function(){
+    var b=document.querySelector('.bubble.ai');
+    if(!b)return {err:'no bubble'};
+    var body=b.querySelector('.md-body');
+    return {
+      hasBody:!!body,
+      h4Count:b.querySelectorAll('h4').length,
+      strongCount:b.querySelectorAll('strong').length,
+      liCount:b.querySelectorAll('li').length,
+      rawHash:b.textContent.indexOf('###')>=0||b.textContent.indexOf('# ')>=0,
+      rawStar:b.textContent.indexOf('**')>=0,
+      textLen:b.textContent.length
+    };
+  })()`);
+  check(ans.hasBody === true, "答案正文用了 md-body 渲染", JSON.stringify(ans).slice(0, 90));
+  check(ans.h4Count > 0, "### 标题渲染成 h4", "h4=" + ans.h4Count);
+  check(ans.strongCount > 0, "**粗体** 渲染成 strong", "strong=" + ans.strongCount);
+  check(ans.rawHash === false && ans.rawStar === false, "DOM 无残留 ### / ** 标记", "");
+  check(ans.textLen > 100, "正文内容没丢", "len=" + ans.textLen);
+
+  // 3) 首页助手仍正常（公共函数没弄坏）
+  await ensureLogin("/");
+  const asst = await ev(`(function(){
+    assistantMessages.push({role:'assistant',text:'## 结论\\n**提及率** 12.5%\\n- 第一点',meta:'扣 3 分'});
+    document.getElementById('assistantBtn').click();
+    var log=document.getElementById('asstLog');
+    return {hasH4:!!log.querySelector('h4'),hasStrong:!!log.querySelector('strong'),
+      liCount:log.querySelectorAll('li').length,
+      rawHash:log.textContent.indexOf('##')>=0,rawStar:log.textContent.indexOf('**')>=0};
+  })()`);
+  check(asst.hasH4 && asst.hasStrong && asst.liCount === 1 && !asst.rawHash && !asst.rawStar,
+    "首页助手 markdown 仍正常", JSON.stringify(asst).slice(0, 100));
+
+  // 4) XSS 防线：公共函数先转义
+  const xss = await ev(`(function(){
+    var html=renderMd('<script>window.__mdpwn=1<\/script> **粗**');
+    var box=document.createElement('div');box.innerHTML=html;document.body.appendChild(box);
+    return {noScript:!box.querySelector('script'),notPwned:!window.__mdpwn,
+      escaped:html.indexOf('&lt;script&gt;')>=0};
+  })()`);
+  check(xss.noScript && xss.notPwned && xss.escaped, "XSS 被转义不执行", JSON.stringify(xss));
+
+  check(jsErrors.length === 0, "无 JS 异常", jsErrors.slice(0, 1).join(""));
+  const failed = results.filter((x) => !x).length;
+  console.log(failed === 0 ? "\nALL MD RENDER CHECKS PASSED" : `\n${failed} FAILED`);
+  process.exitCode = failed === 0 ? 0 : 1;
+} catch (e) { console.error("ERROR", e.message); process.exitCode = 1; }
+finally { try { ws?.close(); } catch {} chrome.kill(); }

@@ -1,0 +1,62 @@
+/* 公共轻量 markdown 渲染：把 LLM/采集回答里的标记转成可读 HTML。
+ *
+ * 首页 AI 助手(index.html)和答案详情页(answer.html)共用这一份，避免两处重复维护、
+ * 改一处漏一处。uby 历史：先只在 index.html 内联实现，后来发现 answer.html 的
+ * 30 条真实采集答案同样满是 #/** 标记、原样显示影响观感，故抽出公共文件。
+ *
+ * 安全：先整体 esc 转义（任何 <script> 都变成文本），再只在转义后的文本上替换
+ * 有限标记，绝不让模型输出直接进 innerHTML 形成 XSS。
+ * 诚实：只改显示排版，不改原文内容——标题保留文字、加粗保留内容、列表保留条目；
+ * 不认识的标记原样显示，宁可少渲染也不瞎解释模型的回答。真实采集证据仍可从
+ * 原始 raw 文件核验。
+ */
+(function (global) {
+  "use strict";
+
+  var esc = function (v) {
+    return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  };
+
+  function renderMd(text) {
+    var out = esc(text);
+    // 行内码先抽成占位，避免里面的 ** / * 被后面的规则误伤。
+    var codes = [];
+    out = out.replace(/`([^`]+)`/g, function (_, code) {
+      codes.push("<code>" + code + "</code>");
+      return "\u0000" + (codes.length - 1) + "\u0000";
+    });
+    var lines = out.split("\n");
+    var html = [], inList = false;
+    function closeList() { if (inList) { html.push("</ul>"); inList = false; } }
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      var h = line.match(/^(#{1,6})\s+(.*)$/);
+      var li = line.match(/^\s*[-*]\s+(.*)$/);
+      var ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
+      if (h) {
+        closeList();
+        html.push("<h4>" + h[2].replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>") + "</h4>");
+      } else if (li) {
+        if (!inList) { html.push("<ul>"); inList = true; }
+        html.push("<li>" + li[1].replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>") + "</li>");
+      } else if (ol) {
+        if (!inList) { html.push("<ul class='md-ol'>"); inList = true; }
+        html.push("<li>" + ol[1].replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>") + "</li>");
+      } else if (line.trim() === "") {
+        closeList();
+      } else {
+        closeList();
+        html.push("<div>" + line.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>") + "</div>");
+      }
+    }
+    closeList();
+    var result = html.join("");
+    result = result.replace(/\u0000(\d+)\u0000/g, function (_, idx) { return codes[Number(idx)]; });
+    return '<div class="md-body">' + result + "</div>";
+  }
+
+  global.renderMd = renderMd;
+  global.renderMdEsc = esc;
+})(typeof window !== "undefined" ? window : globalThis);

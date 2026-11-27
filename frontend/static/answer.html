@@ -43,6 +43,17 @@
     border-top-left-radius: 3px; white-space: pre-wrap; }
   .bubble.user { background: #fff3e6; border: 1px solid #f5d9b8;
     border-top-right-radius: 3px; color: #6b4220; }
+  /* AI 答案正文走公共 renderMd：markdown 标记转成可读排版，不改原文内容。
+     md-body 内部用 normal（气泡外层仍是 pre-wrap，留给纯文本的用户消息）。 */
+  .bubble.ai .md-body { white-space: normal; }
+  .bubble.ai .md-body h4 { font-size: var(--fs-body); font-weight: 700; color: var(--text-strong);
+    margin: 6px 0 4px; }
+  .bubble.ai .md-body ul { margin: 4px 0; padding-left: 20px; }
+  .bubble.ai .md-body ul.md-ol { list-style: decimal; }
+  .bubble.ai .md-body li { margin: 2px 0; }
+  .bubble.ai .md-body strong { font-weight: 700; }
+  .bubble.ai .md-body code { background: var(--subtle); border: 1px solid var(--border);
+    border-radius: 4px; padding: 0 4px; font-size: var(--fs-caption); }
   .bubble-role { font-size: var(--fs-caption); color: var(--muted); margin: 0 0 4px 40px; }
   .bubble-row.mine .bubble-role { margin: 0 40px 4px 0; text-align: right; }
 </style>
@@ -82,6 +93,7 @@ if (location.protocol === "file:") {
   </main>
 </div>
 
+<script src="/static/markdown.js"></script>
 <script>
 const API_BASE = location.protocol === "file:" ? "http://127.0.0.1:8123" : "";
 const API = API_BASE + "/v1";
@@ -166,7 +178,7 @@ function renderChat(d) {
       </div>
       <div class="bubble-row">
         <div class="bubble-av" style="background:${esc(m.color)}">${modelAvatarHtml(m)}</div>
-        <div><div class="bubble-role">${esc(m.label)} 的回答</div><div class="bubble ai">${esc(d.text)}</div></div>
+        <div><div class="bubble-role">${esc(m.label)} 的回答</div><div class="bubble ai">${renderMd(d.text)}</div></div>
       </div>
     </div>`;
 }
