@@ -43,14 +43,30 @@ class StudioLayoutTest(unittest.TestCase):
         self.assertIn('manage.addEventListener("toggle"', HTML)
         self.assertIn('$("channels").classList.toggle("show-all", manage.open)', HTML)
 
-    def test_channel_dom_all_preserved(self):
-        """所有渠道卡仍在 #channels 内（multichannelcheck 的 #channels .channel 全量计数）。"""
+    def test_channel_grouped_by_platform_with_account_pick(self):
+        """按平台分组：一平台一行 + 账号下拉选哪个发；.channel 类名保留兼容计数。"""
         self.assertIn('id="channels"', HTML)
-        self.assertIn("state.channels.map((c) => {", HTML)
-        self.assertIn("(connected ? \" is-ready\" : \"\")", HTML)
-        # 添加账号按钮 id 不变（multichannelcheck 依赖）
+        self.assertIn("function groupChannelsByPlatform", HTML)
+        self.assertIn("groupChannelsByPlatform().size", HTML)
+        self.assertIn('Array.from(groups.entries()).map(([key, accts]) =>', HTML)
+        # 每个平台行带 .channel 类（E2E 计数兼容）与平台标记
+        self.assertIn('class="channel\' + (connected ? " is-ready" : "") + \'" data-platform=', HTML)
+        self.assertIn('class="account-pick" data-platform=', HTML)
+        self.assertIn("state.accountPick", HTML)  # 记住下拉选择
+        # 添加账号按钮 id 不变（multichannelcheck / addChannelAccount 依赖）
         self.assertIn('id="addAccountBtn"', HTML)
         self.assertIn('id="addAccountPlatform"', HTML)
+
+    def test_article_page_size_ten(self):
+        """用户要 10 个一页然后选页。"""
+        self.assertIn("const ARTICLE_PAGE_SIZE = 10;", HTML)
+
+    def test_long_check_note_shortened(self):
+        """检测附注长 URL 只取域名、长文本截断，按钮不换行。"""
+        self.assertIn("function shortenCheckNote", HTML)
+        self.assertIn('s = "URL: " + m[1]', HTML)          # 只留域名丢 token
+        self.assertIn("s.slice(0, 24)", HTML)              # 截断
+        self.assertIn("white-space: nowrap; } /* 检测/连接按钮不因长附注换行 */", HTML)
 
     def test_publish_button_still_visible(self):
         """发布按钮与状态提示不在折叠区内，默认可见。"""

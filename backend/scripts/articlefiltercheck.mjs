@@ -37,7 +37,7 @@ try {
 
   // 2) 全部：11 篇
   const allCount = await ev(`document.querySelectorAll('#articleBar .chip').length`);
-  check(allCount === 11, "全部显示所有文章", String(allCount));
+  check(allCount === 10, "每页10行（10个一页选页）", String(allCount));
 
   // 3) 点「草稿」筛选 → 非钉住的 chip 全是草稿（当前编辑文章会被钉住保留，属既有设计）
   const draft = await ev(`(function(){
@@ -65,14 +65,16 @@ try {
     b.click();
     return document.querySelectorAll('#articleBar .chip').length;
   })()`);
-  check(restored === 11, "全部恢复所有文章", String(restored));
+  check(restored === 10, "全部恢复每页10行", String(restored));
 
   // 6) 排序「标题」→ chip 顺序按标题升序（去掉当前文章钉住的影响）
   const titleOrder = await ev(`(function(){
     var s=document.getElementById('articleSort'); s.value='title';
     s.dispatchEvent(new Event('change',{bubbles:true}));
-    var titles=Array.from(document.querySelectorAll('#articleBar .chip')).map(function(c){
-      return (c.textContent||'').replace(/草稿|待审核|已发布$/,'').trim()});
+    var titles=Array.from(document.querySelectorAll('#articleBar .chip'))
+      .filter(function(c){return !(c.parentElement&&c.parentElement.classList.contains('chip-current'))})
+      .map(function(c){
+        var t=c.querySelector('.article-title'); return (t?t.textContent:c.textContent||'').trim()});
     var sorted=titles.slice().sort(function(a,b){return a.localeCompare(b,'zh')});
     return {ok:JSON.stringify(titles)===JSON.stringify(sorted), first:titles[0]};
   })()`);

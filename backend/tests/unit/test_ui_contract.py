@@ -265,7 +265,7 @@ class ArticleBarContractTest(unittest.TestCase):
         self.assertIn("state.articleQuery", self.html)
 
     def test_pagination_bounded(self):
-        self.assertIn("ARTICLE_PAGE_SIZE = 12", self.html)
+        self.assertIn("ARTICLE_PAGE_SIZE = 10", self.html)  # 用户要10个一页选页
         self.assertIn("Math.ceil(matched.length / ARTICLE_PAGE_SIZE)", self.html)
         self.assertIn('id="articleNext"', self.html)
 

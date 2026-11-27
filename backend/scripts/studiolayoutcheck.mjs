@@ -77,7 +77,7 @@ try {
   })()`);
   check(art.hasHead, "有表头行", JSON.stringify(art.headCols));
   check(JSON.stringify(art.headCols) === JSON.stringify(["标题", "状态", "更新时间", "发布"]), "表头4列", JSON.stringify(art.headCols));
-  check(art.rowCount >= 5 && art.rowCount <= 12, "每页行数是分页切片", String(art.rowCount));
+  check(art.rowCount === 10, "每页10行（用户要10个一页选页）", String(art.rowCount));
   check(art.firstCells.length === 4, "每行4列（标题/状态/时间/发布）", JSON.stringify(art.firstCells));
   check(art.firstClass.indexOf("chip") >= 0 && art.hasTag, "保留 .chip/.tag 兼容筛选E2E", art.firstClass);
   check(art.chipDisplay === "grid", "文章行是表格grid而非胶囊", art.chipDisplay);
@@ -96,7 +96,12 @@ try {
       visibleAllReady:visible.every(function(c){return c.classList.contains('is-ready')}),
       hasAddInDetails:!!(manage&&manage.querySelector('#addAccountBtn')),
       hasPublishBtn:!!document.querySelector('#publishBtn'),
-      manageCountText:(document.querySelector('#manageCount')||{}).textContent||''
+      manageCountText:(document.querySelector('#manageCount')||{}).textContent||'',
+      accountPicks:box.querySelectorAll('.account-pick').length,
+      // 长 URL（微信那条含 token 的 94 字符）不该原样铺在卡片上
+      hasLongUrl:box.innerText.indexOf('token=')>=0 || box.innerText.indexOf('cgi-bin/home')>=0,
+      btnWrap:getComputedStyle((box.querySelector('.actions button')||document.body)).whiteSpace,
+      noteTexts:Array.from(box.querySelectorAll('.article-cell-muted')).map(function(x){return x.textContent.trim()})
     };
   })()`);
   check(pub.hasManage && pub.manageOpen === false, "管理渠道区默认折叠", String(pub.manageOpen));
@@ -105,7 +110,10 @@ try {
     "默认只显已连接可发布渠道", `可见${pub.visibleCount}/已连接${pub.readyCount}`);
   check(pub.hasAddInDetails, "添加账号收进折叠区", "");
   check(pub.hasPublishBtn, "发布按钮仍可见", "");
-  check(/共 \d+ 个，已连接 \d+ 个/.test(pub.manageCountText), "折叠摘要显示渠道数", pub.manageCountText);
+  check(/账号 \/ \d+ 个平台，已连接/.test(pub.manageCountText), "折叠摘要显示账号/平台/已连接数", pub.manageCountText);
+  check(pub.accountPicks === pub.allCount, "每个平台一个账号下拉", `${pub.accountPicks}/${pub.allCount}`);
+  check(!pub.hasLongUrl, "长 URL/token 不原样铺在卡片上", String(pub.hasLongUrl));
+  check(pub.btnWrap === "nowrap", "检测/连接按钮不换行", pub.btnWrap);
 
   // 展开管理区 → 全部渠道可见
   await evaluate(`document.querySelector('#channelManage').open=true`);
@@ -118,6 +126,55 @@ try {
   })()`);
   check(expanded.showAll && expanded.visible === expanded.total,
     "展开管理区显示全部渠道", `${expanded.visible}/${expanded.total}`);
+
+  // ===== 同平台多账号：走真 UI 加第二个搜狐账号，验证下拉选择（用 JSON.stringify 嵌值，避免模板转义坑）=====
+  const TAG = "多账号测试" + Date.now().toString().slice(-6);
+  await evaluate(`(function(){
+    var s=document.querySelector('#addAccountPlatform');
+    var o=[...s.options].find(function(x){return x.value==='sohu'});
+    if(o)s.value='sohu';
+    document.querySelector('#addAccountName').value=${JSON.stringify(TAG)};
+    document.querySelector('#addAccountBtn').click(); return true;
+  })()`);
+  await sleep(2000);
+  const newId = await evaluate(`(async function(){
+    var d=await(await fetch('/v1/channels')).json();
+    var c=(d.items||[]).find(function(x){return x.account_name===${JSON.stringify(TAG)}});
+    return c?c.id:null;
+  })()`);
+  check(!!newId, "走UI加第二个搜狐账号成功", String(newId).slice(0, 8));
+  const sohu = await evaluate(`(function(){
+    var row=[...document.querySelectorAll('#channels .channel')].find(function(c){return c.dataset.platform==='sohu'});
+    if(!row)return null;
+    var sel=row.querySelector('.account-pick');
+    return {opts:sel?[...sel.options].length:0,
+      acctCount:row.querySelector('.acct-count')?.textContent||'',
+      rowCount:document.querySelectorAll('#channels .channel').length};
+  })()`);
+  check(sohu && sohu.opts === 2, "搜狐下拉出现2个账号", sohu ? String(sohu.opts) : "null");
+  check(sohu && sohu.acctCount.indexOf("2") >= 0, "显示2个账号标记", sohu ? sohu.acctCount : "");
+  check(sohu && sohu.rowCount === 7, "仍按平台分组不堆卡片", sohu ? String(sohu.rowCount) : "");
+  if (newId) {
+    // 切换下拉到新账号，重绘后应保持选中
+    await evaluate(`(function(){
+      var row=[...document.querySelectorAll('#channels .channel')].find(function(c){return c.dataset.platform==='sohu'});
+      var sel=row.querySelector('.account-pick');
+      sel.value=${JSON.stringify(newId)}; sel.dispatchEvent(new Event('change',{bubbles:true}));
+      return true;
+    })()`);
+    await sleep(500);
+    const kept = await evaluate(`(function(){
+      var row=[...document.querySelectorAll('#channels .channel')].find(function(c){return c.dataset.platform==='sohu'});
+      return row.querySelector('.account-pick').value;
+    })()`);
+    check(kept === newId, "下拉切换后记住新账号", kept.slice(0, 8));
+    // 清理测试账号（走接口，避免污染真实数据）
+    await evaluate(`(async function(){
+      var csrf=(document.cookie.match(/(?:^|;\\s*)geo_csrf=([^;]+)/)||[])[1]||'';
+      await fetch('/v1/channels/${newId}',{method:'DELETE',headers:{'X-CSRF-Token':csrf}});
+      return true;
+    })()`);
+  }
 
   check(errors.length === 0, "全程无 JS 异常", errors.join("; ").slice(0, 120));
   const failed = results.filter((x) => !x).length;
