@@ -70,9 +70,10 @@
         '<span class="tag ' + (x.tier === "core" ? "core" : "") + '">' +
         (x.tier === "core" ? "核心" : "长尾") + "</span>" +
         '<span class="tag ' + (x.status === "ok" ? "" : "warn") + '">' + esc(statusText) + "</span>" +
+        (x.feasible === false ? '<span class="tag warn">不可投</span>' : "") +
         '<span class="spacer"></span><a class="plain" href="/studio?tracker=' +
         encodeURIComponent(G.tracker()) + '&question=' +
-        encodeURIComponent(x.question_id) + '">写这篇 →</a></div>' +
+        encodeURIComponent(x.question_id) + '">' + (x.feasible === false ? "先解决渠道 →" : "写这篇 →") + "</a></div>" +
         '<div class="act">' + esc(x.next_action) + "</div>" +
         '<div class="why">' + esc((x.reasons || []).join("；")) + "</div></div>";
     }).join("");

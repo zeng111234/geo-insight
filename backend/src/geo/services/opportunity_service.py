@@ -10,12 +10,22 @@
 
 三项加权，权重写死在 ``OPPORTUNITY_WEIGHTS``。**这不是效果预测**，是排序依据：
 它回答「先写哪一篇」，不回答「写了会不会涨」。
+
+口径修订（2026-11-27）：
+- **不可投降后**：引用池里没有可发平台 = 发进去没人引，feasible=False、排序降到
+  可投项之后。分数照算（全给 None 会让机会页全是「—」、失去排序参考价值），
+  但「不可投」标记 + next_action 明确指出别投，杜绝「排最前却建议别投」。
+- **样本不足不给分**：1 条样本算出的分比 3 条还高，是误导，统一不显示。
+- **未配竞品不白扣 25%**：没配竞品时把 competitor 权重按 gap:publishable 原比例
+  分摊（总分仍归一），并在 reasons 说明「竞品率不代表真实在场」。
+- 排序：可投 ok → 可投但样本不足 → 不可投 → 无样本；同档按分数、竞品在场率。
 """
 
 from __future__ import annotations
 
 import sqlite3
 
+from geo.repositories import config_repository as config_repo
 from geo.repositories import opportunity_repository as opp_repo
 from geo.repositories import sqlite_repository as repo
 from geo.settings import settings
@@ -62,13 +72,35 @@ def _rate(numerator: int, denominator: int) -> float | None:
     return round(numerator / denominator, 4)
 
 
-def _score(gap: float, competitor_rate: float | None, publishable_share: float | None) -> float:
+def _score(
+    gap: float,
+    competitor_rate: float | None,
+    publishable_share: float | None,
+    *,
+    competitors_configured: bool = True,
+) -> float:
+    """三因子加权。竞品未配置时，把它的权重按比例分给 gap 和 publishable。
+
+    「没配竞品」和「配了竞品但没出现」是两回事：前者不该拿 0 分白白扣掉 25%，
+    后者才是真的「位置不存在」。未配置时把 0.25 按 gap:publishable 原比例
+    （0.4:0.35）摊进去，权重总和仍是 1，分数仍可解释。
+    """
+    w_gap, w_comp, w_pub = (
+        OPPORTUNITY_WEIGHTS["gap"],
+        OPPORTUNITY_WEIGHTS["competitor"],
+        OPPORTUNITY_WEIGHTS["publishable"],
+    )
+    if not competitors_configured:
+        share = w_gap + w_pub
+        w_gap += w_comp * w_gap / share
+        w_pub += w_comp * w_pub / share
+        w_comp = 0.0
     return round(
         100
         * (
-            OPPORTUNITY_WEIGHTS["gap"] * gap
-            + OPPORTUNITY_WEIGHTS["competitor"] * (competitor_rate or 0.0)
-            + OPPORTUNITY_WEIGHTS["publishable"] * (publishable_share or 0.0)
+            w_gap * gap
+            + w_comp * (competitor_rate or 0.0)
+            + w_pub * (publishable_share or 0.0)
         ),
         1,
     )
@@ -107,6 +139,9 @@ def build_opportunities(
     rows = repo.question_performance_rows(conn, tracker_id, start, end, client)
     competitors = opp_repo.competitor_rows(conn, tracker_id, start, end, client)
     domain_rows = opp_repo.citation_domain_rows(conn, tracker_id, start, end, client)
+    # 是否配置过竞品：没配的话 competitor_rate=0 不代表「竞品不在场」，只是没得比。
+    # 不区分会造成 25% 权重被「未配置」悄悄当成「真不在场」，把问题排得比实际更该投。
+    competitors_configured = bool(config_repo.list_competitors(conn, tracker_id).get("items"))
 
     # 引用按问题聚合：总数、可发布平台条数、各平台明细
     citations: dict[str, dict] = {}
@@ -132,7 +167,6 @@ def build_opportunities(
         publishable_share = _rate(publishable, cite["total"])
 
         gap = None if own_rate is None else round(1 - own_rate, 4)
-        score = None if gap is None else _score(gap, competitor_rate, publishable_share)
 
         if samples == 0:
             status = "no_samples"
@@ -141,12 +175,31 @@ def build_opportunities(
         else:
             status = "ok"
 
+        # 样本不足时分数不可信（1 条样本算出的 100 分 > 3 条样本的 40 分，纯属误导），
+        # 统一不显示分数（None），与 no_samples 一致。排序仍按 status 降级，逻辑不变。
+        # 样本够才算分——避免用户拿一个基于 1 条样本的高分去决定先写哪篇。
+        # 可执行性：引用池里没有可发平台 = 发进去也没人引，不该投。
+        # 处理：score 照算（保留排序信息，避免全页都是「—」失去参考价值），
+        # 但 feasible=False 让它排到可投项之后，并配「不可投」标记 + next_action 说明。
+        # 样本不足则真的算不了，score 置 None。
+        feasible = publishable > 0
+        score = (
+            None
+            if status != "ok" or gap is None
+            else _score(
+                gap, competitor_rate, publishable_share,
+                competitors_configured=competitors_configured,
+            )
+        )
+
         reasons = [
             f"本品牌 {mentions}/{samples} 条提及"
             + ("" if own_rate is None else f"（{own_rate * 100:.1f}%）"),
             f"竞品出现在 {competitor['answers']}/{samples} 条答案里"
             + ("" if competitor_rate is None else f"（{competitor_rate * 100:.1f}%）"),
         ]
+        if not competitors_configured:
+            reasons.append("该对象未配置竞品，竞品率不代表真实在场——先在监控配置里补竞品名单")
         if cite["total"]:
             detail = "、".join(
                 f"{PUBLISHABLE_PLATFORMS[key]} {count}"
@@ -155,6 +208,7 @@ def build_opportunities(
             reasons.append(
                 f"引用里 {publishable}/{cite['total']} 条来自可发布平台"
                 + (f"（{publishable_share * 100:.1f}%）：{detail}" if detail else "（0%）")
+                + ("；可发占比偏低，发进去被引的机会有限" if 0 < (publishable_share or 0) < 0.2 else "")
             )
         else:
             reasons.append("该问题本期没有引用数据，判断不了发进去有没有人引")
@@ -170,10 +224,12 @@ def build_opportunities(
                 "own_rate": own_rate,
                 "competitor_answers": competitor["answers"],
                 "competitor_rate": competitor_rate,
+                "competitors_configured": competitors_configured,
                 "citations": cite["total"],
                 "publishable_citations": publishable,
                 "publishable_share": publishable_share,
                 "gap": gap,
+                "feasible": feasible,
                 "score": score,
                 "next_action": _next_action(
                     samples=samples,
@@ -185,11 +241,24 @@ def build_opportunities(
             }
         )
 
-    # 有样本的先排；分数相同按竞品在场率——位置存在的证据比什么都强
-    order = {"ok": 0, "insufficient_samples": 1, "no_samples": 2}
+    # 排序优先级（用户要「先写哪一篇」，可投是硬前提）：
+    # 1. 可投且分数高的（status=ok + feasible）
+    # 2. 可投但样本不足（数据不够，先补）
+    # 3. 不可投（引用池没有可发平台，发进去没人引——先解决渠道，不是写稿问题）
+    # 4. 无样本
+    # 同档内分数高者在前，分数相同按竞品在场率——位置存在的证据比什么都强。
+    def rank(item):
+        if item["status"] == "no_samples":
+            return 3
+        if not item["feasible"]:
+            return 2
+        if item["status"] == "insufficient_samples":
+            return 1
+        return 0
+
     items.sort(
         key=lambda item: (
-            order.get(item["status"], 3),
+            rank(item),
             -(item["score"] if item["score"] is not None else -1),
             -(item["competitor_rate"] or 0),
         )
@@ -209,5 +278,7 @@ def build_opportunities(
         "notes": [
             "机会分只用于排序「先写哪一篇」，不是效果预测，也不构成因果结论",
             "可发布平台按域名判定，来自已接入的渠道适配器；域名判不出来的一律不算",
+            "无发布平台（发进去没人引）的题标记「不可投」并排在可投项之后（分数照算仅供排序参考）；样本不足显示「—」表示算不了",
+            "未配置竞品的对象，竞品率不代表真实在场，其权重按比例分摊给差距与可发性，避免白白扣分",
         ],
     }

@@ -118,10 +118,12 @@ class OpportunityScoreTest(unittest.TestCase):
             self.by_id[Q1]["next_action"], "AI 已经在给品牌答案但没提我们——最适合先投一篇"
         )
 
-    def test_dominated_question_ranks_below(self):
-        # 已 80% 提及 + 引用池不可发：gap 0.2 x 0.4 + 竞品 0.1 x 0.25 = 0.105
-        self.assertEqual(self.by_id[Q2]["score"], 10.5)
-        self.assertGreater(self.by_id[Q1]["score"], self.by_id[Q2]["score"])
+    def test_infeasible_question_ranks_below_with_label(self):
+        # 口径变更（2026-11-27）：引用池不可发 = 发进去没人引，不该投。
+        # 分数照算（保留排序信息），但 feasible=False 排到可投项之后，next_action 明说别投。
+        self.assertFalse(self.by_id[Q2]["feasible"])
+        self.assertTrue(self.by_id[Q1]["feasible"])
+        self.assertEqual(self.payload["items"][0]["question_id"], Q1)  # 可投的排最前
         self.assertIn("可发布平台", self.by_id[Q2]["next_action"])
 
     def test_reasons_carry_the_numbers(self):
@@ -134,11 +136,12 @@ class OpportunityScoreTest(unittest.TestCase):
     def test_insufficient_and_empty_questions_sort_last(self):
         items = self.payload["items"]
         order = [item["question_id"] for item in items]
-        last_ok = max(index for index, item in enumerate(items) if item["status"] == "ok")
-        # 样本不足排在有样本之后，无样本排在最后
-        self.assertGreater(order.index(Q3), last_ok)
-        self.assertGreater(order.index(Q4), order.index(Q3))
+        # 新口径：可投 ok（Q1）→ 可投但样本不足（Q3）→ 不可投（Q2/Q5）→ 无样本（Q4）
+        self.assertEqual(order[0], Q1)
+        self.assertLess(order.index(Q3), order.index(Q2))  # 可投的样本不足 > 不可投
+        self.assertEqual(order[-1], Q4)  # 无样本最后
         self.assertEqual(self.by_id[Q3]["status"], "insufficient_samples")
+        self.assertIsNone(self.by_id[Q3]["score"])  # 样本不足不给分
         self.assertEqual(self.by_id[Q4]["status"], "no_samples")
         self.assertIsNone(self.by_id[Q4]["score"])
         self.assertIn("先补采样", self.by_id[Q4]["next_action"])
@@ -155,6 +158,52 @@ class OpportunityScoreTest(unittest.TestCase):
         self.assertEqual(svc.platform_of("zhihu.example.com"), "zhihu")
         self.assertIsNone(svc.platform_of("baijiahao.baidu.com"))
         self.assertIsNone(svc.platform_of(""))
+
+    def test_insufficient_has_no_score_and_infeasible_is_labeled(self):
+        """样本不足算不了（None）；不可发照常给分但标 feasible=False 排后。"""
+        # Q3 样本不足、Q4 无样本 → None；Q2 不可发、Q5 无引用 → 有分但不可投
+        for qid in (Q3, Q4):
+            with self.subTest(qid=qid):
+                self.assertIsNone(self.by_id[qid]["score"])
+        for qid in (Q2, Q5):
+            with self.subTest(qid=qid):
+                self.assertFalse(self.by_id[qid]["feasible"])
+        self.assertTrue(self.by_id[Q1]["feasible"])
+        self.assertIsInstance(self.by_id[Q1]["score"], float)
+
+    def test_no_competitor_configured_is_labeled(self):
+        """没配竞品的对象，竞品率 0 是「没得比」不是「不在场」——要标注。"""
+        # 本 fixture 配了竞品（cp1），所以都是 True；建一个没配竞品的对象验证 False
+        conn = self.conn
+        conn.execute(
+            """INSERT INTO brand(id, tenant_id, name, kind, created_at)
+               VALUES ('b-nocp', ?, '无竞品品牌', 'own', ?)""",
+            (fixtures.TENANT, fixtures.NOW),
+        )
+        conn.execute(
+            """INSERT INTO tracker(id, tenant_id, brand_id, competitor_set_id, name, created_at, updated_at)
+               VALUES ('t-nocp', ?, 'b-nocp', NULL, '无竞品对象', ?, ?)""",
+            (fixtures.TENANT, fixtures.NOW, fixtures.NOW),
+        )
+        conn.commit()
+        payload = svc.build_opportunities(conn, "t-nocp", START, END)
+        # 无样本，每条都带「未配置竞品」的诚实说明
+        for item in payload["items"]:
+            self.assertFalse(item["competitors_configured"])
+            self.assertTrue(any("未配置竞品" in r for r in item["reasons"]))
+
+    def test_score_redistributes_competitor_weight_when_not_configured(self):
+        """未配竞品时，competitor 的 0.25 权重摊给 gap/publishable，总分不被白扣。"""
+        # 同样输入：配竞品时 competitor_rate=0 → 25% 权重打水漂；
+        # 未配竞品时按 gap:pub 原比例分摊，分数应更高。
+        with_comp = svc._score(1.0, 0.0, 0.6, competitors_configured=True)
+        without_comp = svc._score(1.0, 0.0, 0.6, competitors_configured=False)
+        # 配了竞品但 0 在场：0.4*1 + 0.35*0.6 = 0.61 → 61.0
+        self.assertAlmostEqual(with_comp, 61.0, places=1)
+        # 没配竞品：0.25 按 0.4:0.35 分摊 → w_gap=0.5333, w_pub=0.4667
+        # 0.5333*1 + 0.4667*0.6 = 0.8133 → 81.3，分数更高
+        self.assertGreater(without_comp, with_comp)
+        self.assertAlmostEqual(without_comp, 81.3, places=1)
 
 
 @unittest.skipIf(TestClient is None, "starlette TestClient 不可用")
