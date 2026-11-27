@@ -17,7 +17,7 @@ async function login() {
   await send("Page.navigate", { url: BASE + "/login" }); await sleep(1800);
   if (await ev("location.pathname") === "/login") {
     await ev(`(function(){document.querySelector('input[name=email]').value='demo@example.com';
-      document.querySelector('input[name=password]').value='geo-demo-2026';
+      document.querySelector('input[name=password]').value='admin123';
       document.querySelector('form').submit();return true})()`);
     await sleep(2000);
   }

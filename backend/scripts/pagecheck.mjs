@@ -26,7 +26,7 @@ async function ensureLogin() {
     method: "POST",
     redirect: "manual",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ email: "demo@example.com", password: "geo-demo-2026", next: "/" }).toString(),
+    body: new URLSearchParams({ email: "demo@example.com", password: "admin123", next: "/" }).toString(),
   });
   const raw = res.headers.getSetCookie ? res.headers.getSetCookie() : [res.headers.get("set-cookie") || ""];
   const hit = raw.find((c) => c.startsWith("geo_session="));

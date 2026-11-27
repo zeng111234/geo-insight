@@ -10,7 +10,7 @@ import { existsSync } from "node:fs";
 
 const BASE = process.argv[2] || "http://127.0.0.1:8123";
 const EMAIL = "demo@example.com";
-const PASSWORD = "geo-demo-2026";
+const PASSWORD = "admin123";
 let cookie = "", csrf = "";
 
 async function req(path, options = {}) {

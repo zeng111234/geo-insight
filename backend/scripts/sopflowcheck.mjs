@@ -3,7 +3,7 @@
 // 全程真 HTTP + 真 key，不碰主库（隔离实例+临时库）。
 // 用法：GEO_BASE=http://127.0.0.1:8151 GEO_TRACKER=<id> node sopflowcheck.mjs
 const BASE = process.env.GEO_BASE || "http://127.0.0.1:8151";
-const PASSWORD = process.env.GEO_PASSWORD || "geo-demo-2026";
+const PASSWORD = process.env.GEO_PASSWORD || "admin123";
 const EMAIL = process.env.GEO_EMAIL || "demo@example.com";
 const TRACKER = process.env.GEO_TRACKER || "d3aae9ce-cb61-468a-9ab2-51d2f4d28bf1";
 

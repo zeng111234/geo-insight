@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 from geo.services import auth_service
-from geo.settings import settings
+from geo.settings import PROJECT_ROOT, settings
 
 
 class PasswordTest(unittest.TestCase):
@@ -145,6 +145,30 @@ class EnsureAdminOnMigratedEmptyDbTest(unittest.TestCase):
         self.assertEqual(tenants, 1)
         users = self.conn.execute("SELECT COUNT(*) AS n FROM app_user").fetchone()["n"]
         self.assertEqual(users, 1)
+
+
+class AdminPasswordCliContractTest(unittest.TestCase):
+    """显式改密脚本：已有库的密码不会被 ensure_admin_password 覆盖，必须有 CLI 入口。
+
+    2026-11-27 把演示密码换成简单值（admin123）：只改 settings 常量对已有库无效，
+    当时靠这条脚本改 hash 才真正生效。契约守住「显式 --set + 写后回读校验」，
+    防止有人退回「改常量就以为改了密码」的假闭环。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (
+            Path(PROJECT_ROOT) / "backend" / "scripts" / "admin_password.py"
+        ).read_text(encoding="utf-8")
+
+    def test_explicit_set_and_readback(self):
+        self.assertIn("--set", self.src, "缺显式改密入口")
+        self.assertIn("auth_service.hash_password", self.src, "没走同一套 scrypt hash")
+        self.assertIn("auth_service.verify_password", self.src, "写完没回读校验")
+        self.assertIn("UPDATE app_user SET password_hash", self.src, "没改密码列")
+
+    def test_does_not_print_secret(self):
+        self.assertNotIn("print(args.set)", self.src, "不能回显新密码")
 
 
 if __name__ == "__main__":

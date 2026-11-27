@@ -17,7 +17,7 @@ async function ev(e) { const r = await send("Runtime.evaluate", { expression: e,
 const results = [];
 const check = (ok, label, extra = "") => { results.push(ok); console.log(`${ok ? "PASS" : "FAIL"}  ${label}${extra ? ` (${extra})` : ""}`); };
 const nav = async (path) => { await send("Page.navigate", { url: BASE + path }); await sleep(2600); if (await ev(`location.pathname`) === "/login") { await ev(`(function(){document.querySelector('input[name=email]').value='demo@example.com';
-  document.querySelector('input[name=password]').value='geo-demo-2026';document.querySelector('form').submit();return true})()`); await sleep(1800); await send("Page.navigate", { url: BASE + path }); await sleep(2600); } };
+  document.querySelector('input[name=password]').value='admin123';document.querySelector('form').submit();return true})()`); await sleep(1800); await send("Page.navigate", { url: BASE + path }); await sleep(2600); } };
 try {
   ws = new WebSocket(await target());
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });

@@ -13,7 +13,7 @@ from scripts.doctor import (
     shm_verdict,
 )
 
-DEMO = "geo-demo-2026"
+DEMO = "admin123"
 
 
 class SecurityVerdictTest(unittest.TestCase):

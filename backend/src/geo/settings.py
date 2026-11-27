@@ -9,7 +9,7 @@ PROJECT_ROOT = BACKEND_DIR.parent
 # 演示默认密码。只在 `start.bat` 的本机演示场景用；对外服务必须设 GEO_ADMIN_PASSWORD。
 # 单独提出来是因为 doctor --server 要拿它做守门——文档里写"部署前要改"没人拦，
 # 得有一条命令真能查出"还在用演示密码"。决策 008。
-DEMO_ADMIN_PASSWORD = "geo-demo-2026"
+DEMO_ADMIN_PASSWORD = "admin123"
 
 
 @dataclass(frozen=True)

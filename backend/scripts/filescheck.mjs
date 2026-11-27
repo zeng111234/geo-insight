@@ -29,7 +29,7 @@ try {
   await send("Page.navigate", { url: `${BASE}/files` });
   await sleep(1800);
   if (await ev("location.pathname") === "/login") {
-    await ev(`(async()=>{var r=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({email:'demo@example.com',password:'geo-demo-2026',next:'/files'}).toString()});location.href='/files?tracker='+${JSON.stringify(TRACKER)};})()`);
+    await ev(`(async()=>{var r=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({email:'demo@example.com',password:'admin123',next:'/files'}).toString()});location.href='/files?tracker='+${JSON.stringify(TRACKER)};})()`);
     await sleep(1800);
   }
   check(await ev("location.pathname") === "/files", "打开资料归档页（已登录）", await ev("location.pathname"));
