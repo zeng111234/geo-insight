@@ -327,7 +327,7 @@ def seed(include_demo_publications: bool = True) -> dict:
         conn.execute(
             """INSERT INTO sampling_plan(id, tracker_id, channel, model_keys, core_times, long_tail_times,
                                          timezone, effective_from)
-               VALUES (?, ?, 'api', ?, 3, 1, 'Asia/Shanghai', '2026-11-01')""",
+               VALUES (?, ?, 'api', ?, 3, 3, 'Asia/Shanghai', '2026-11-01')""",
             (uid(), TRACKER, json.dumps(MODELS)),
         )
 

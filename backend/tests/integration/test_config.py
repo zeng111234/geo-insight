@@ -74,7 +74,12 @@ class ConfigFlowTest(unittest.TestCase):
     def test_sampling_plan_expands_by_model(self):
         plan = config_service.sampling_overview(self.conn, TRACKER)
         summary = plan["questions"]
-        self.assertEqual(plan["daily_planned"], summary["core"] * 3 * len(plan["models"]) + summary["long_tail"] * 1 * len(plan["models"]))
+        # 按计划里的实际次数展开，不写死 3/1——次数可调（长尾已从 1 调到 3）。
+        self.assertEqual(
+            plan["daily_planned"],
+            summary["core"] * plan["core_times"] * len(plan["models"])
+            + summary["long_tail"] * plan["long_tail_times"] * len(plan["models"]),
+        )
         # 1516 = 16（黄金窗口）+ 1500（富周期 25 天 x 60 槽位）；失败 214 = 2 + 2×60（中断日）+ 23×4（散失败）
         self.assertEqual(plan["failure"]["attempted"], 1516)
         self.assertEqual(plan["failure"]["failed"], 214)

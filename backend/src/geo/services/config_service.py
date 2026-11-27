@@ -71,7 +71,7 @@ def create(conn: sqlite3.Connection, tenant_id: str, payload: dict, now: str) ->
     if not isinstance(model_keys, list) or not all(isinstance(v, str) and v.strip() for v in model_keys):
         raise ValueError("model_keys 必须是非空字符串数组")
     core_times = payload.get("core_times", 3)
-    long_tail_times = payload.get("long_tail_times", 1)
+    long_tail_times = payload.get("long_tail_times", 3)
     for label, value in (("core_times", core_times), ("long_tail_times", long_tail_times)):
         if not isinstance(value, int) or isinstance(value, bool) or value < 1:
             raise ValueError(f"{label} 必须是 ≥1 的整数")
@@ -109,7 +109,7 @@ def sampling_overview(
     questions = config.list_questions(conn, tracker_id)["summary"]
     models = _models(plan)
     core_times = plan["core_times"] if plan else 3
-    long_tail_times = plan["long_tail_times"] if plan else 1
+    long_tail_times = plan["long_tail_times"] if plan else 3
 
     core_daily = questions["core"] * core_times * max(len(models), 0)
     long_tail_daily = questions["long_tail"] * long_tail_times * max(len(models), 0)

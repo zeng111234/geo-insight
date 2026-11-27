@@ -5,8 +5,9 @@ daily_planned=0、models=[]，采集链路永远不覆盖它——
 用户建完对象、配完问题，却发现永远没数据，这正是"玩具感"的来源之一。
 seed 和 setup_pilot 各自建了计划，唯独 create 路径漏了。
 
-本测试锁定：create() 之后必须有一条可用计划（默认 deepseek、core3/长尾1、
+本测试锁定：create() 之后必须有一条可用计划（默认 deepseek、core3/长尾3、
 业务时区今天生效），且允许调用方用 model_keys 覆盖。
+2026-11-27 长尾默认从 1 调到 3——样本少要采够 3 条才显示提及率。
 """
 
 import tempfile
@@ -43,7 +44,7 @@ class NewTrackerSamplingPlanTest(unittest.TestCase):
         self.assertIsNotNone(row, "新建对象必须有采样计划，否则永远采不到数据")
         self.assertEqual(row["channel"], "api")
         self.assertEqual(row["core_times"], 3)
-        self.assertEqual(row["long_tail_times"], 1)
+        self.assertEqual(row["long_tail_times"], 3)
         self.assertEqual(row["timezone"], "Asia/Shanghai")
         self.assertIn("deepseek", row["model_keys"])
 

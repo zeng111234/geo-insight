@@ -138,5 +138,49 @@ class TicketTest(unittest.TestCase):
         self.assertEqual(tickets[0]["answer"], "")
 
 
+class SamplingTimesUpdateTest(unittest.TestCase):
+    """显式改采样次数：校验、只改指定对象、回读一致。
+
+    2026-11-27 长尾次数从 1 调到 3，需要一条走 repository 的正经更新路径，
+    不能靠手改数据库——否则校验和事务都被绕过。
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.conn = build_minimal_db(Path(self._tmp.name) / "geo.db")
+        self.addCleanup(self.conn.close)
+        from geo.repositories import config_repository as config
+        from tests.fixtures import TRACKER
+
+        self.config = config
+        self.tracker = TRACKER
+        add_plan(self.conn)  # 夹具默认没有采样计划，更新前先建一条
+
+    def test_update_long_tail_times_readback(self):
+        result = self.config.update_sampling_times(self.conn, self.tracker, long_tail_times=3)
+        self.assertEqual(result["long_tail_times"], 3)
+        self.assertEqual(result["core_times"], 3, "不该顺手改核心次数")
+        self.assertEqual(
+            self.config.latest_plan(self.conn, self.tracker)["long_tail_times"], 3,
+            "新连接回读必须是 3，否则没写进库",
+        )
+
+    def test_rejects_invalid_times(self):
+        for bad in (0, -1, 1.5, True, "3"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    self.config.update_sampling_times(self.conn, self.tracker, long_tail_times=bad)
+
+    def test_requires_at_least_one_field(self):
+        with self.assertRaises(ValueError):
+            self.config.update_sampling_times(self.conn, self.tracker)
+
+    def test_unknown_tracker_returns_none(self):
+        self.assertIsNone(
+            self.config.update_sampling_times(self.conn, "not-a-tracker", long_tail_times=3)
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

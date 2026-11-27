@@ -628,6 +628,39 @@ def latest_plan(conn: sqlite3.Connection, tracker_id: str) -> dict | None:
     return dict(row) if row else None
 
 
+def update_sampling_times(
+    conn: sqlite3.Connection,
+    tracker_id: str,
+    *,
+    core_times: int | None = None,
+    long_tail_times: int | None = None,
+) -> dict | None:
+    """显式改采样次数；次数调整立即生效，不回改历史任务。
+
+    与 update_question_tier 的「次日生效」不同：那是改层级归属、要重排计划；
+    这里只调每周期采几次，现有任务已排好、后续排期按新值算即可。
+    """
+    if core_times is None and long_tail_times is None:
+        raise ValueError("core_times 或 long_tail_times 至少要给一个")
+    for label, value in (("core_times", core_times), ("long_tail_times", long_tail_times)):
+        if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 1):
+            raise ValueError(f"{label} 必须是 ≥1 的整数")
+    plan = latest_plan(conn, tracker_id)
+    if not plan:
+        return None
+    fields, params = [], []
+    if core_times is not None:
+        fields.append("core_times = ?")
+        params.append(core_times)
+    if long_tail_times is not None:
+        fields.append("long_tail_times = ?")
+        params.append(long_tail_times)
+    params.append(plan["id"])
+    conn.execute(f"UPDATE sampling_plan SET {', '.join(fields)} WHERE id = ?", params)
+    conn.commit()
+    return latest_plan(conn, tracker_id)
+
+
 def run_list(
     conn: sqlite3.Connection,
     tracker_id: str,
