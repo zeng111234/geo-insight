@@ -18,7 +18,14 @@
 
 - **否定句照算提及**（「不建议选辽征」是提及但负面，不是未提及）。漏检比误判
   更伤指标——提及率分母是全部有效样本，一条漏检直接把分子做小。情感只给粗值：
-  命中点附近有否定线索 → ``neg``，否则 ``neu``；正面情感不做规则猜测。
+  命中点附近有否定线索 → ``neg``；同句内命中点附近有明确正面评价 → ``pos``；
+  其余 → ``neu``。负面始终优先于正面。
+
+  *口径变更（2026-11-27）*：原 v1 是「正面不做规则猜测、一律 neu」，导致真采集
+  对象的情感全是中性、信息量低。现增补保守正面线索（``POSITIVE_CUES``）：只认
+  「口碑好/值得推荐/首选/表现出色」这类明确评价词，且必须在命中点同句附近；
+  「专业/专注/特色/定位」等中性描述词一概不判正面。pos 置信度 0.55 < neg 0.6，
+  体现正面更保守。**此规则只作用于新计算**，历史 mention 不回填（口径可追溯）。
 - **列表位次**：命中行是有序列表（``1. xxx`` / ``1、xxx``）时解析出行号作为
   ``position``，无列表命中不给位次——平均位次的分母只认带位次样本。
 
@@ -32,6 +39,32 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
+
+# 正面线索：只收「明确评价」的强信号词，且必须在命中点同一句里。
+# 刻意不收「专业 / 专注 / 特色 / 定位 / 知名 / 领先技术」这类描述词——AI 答案里
+# 「一家专业的律所」「定位为…」是中性的客观介绍，判成正面就是替模型表态、造假。
+# 口径：负面优先（有否定词直接 neg），没否定但有强正面评价才 pos，其余 neu。
+POSITIVE_CUES = (
+    "口碑好",
+    "口碑很好",
+    "口碑不错",
+    "值得推荐",
+    "强烈推荐",
+    "首推",
+    "首选",
+    "表现出色",
+    "表现优异",
+    "非常优秀",
+    "十分优秀",
+    "广受好评",
+    "备受好评",
+    "好评如潮",
+    "业界领先",
+    "行业领先",
+    "实力强劲",
+)
+# 句子边界：正面线索只在命中点所在句内扫描，避免跨句把别人的好评算到本品牌头上。
+_SENTENCE_BOUNDARY_RE = re.compile(r"[。！？；\n]")
 
 # 否定线索：出现在命中点附近就把情感判 neg。宁可漏判正面，不可把「提及」漏掉。
 NEGATION_CUES = (
@@ -69,7 +102,7 @@ class MentionHit:
     start: int
     end: int
     position: int | None
-    sentiment: str  # neg | neu
+    sentiment: str  # neg | neu | pos
     sentiment_confidence: float
     snippet: str
 
@@ -119,7 +152,13 @@ def _list_position(text: str, start: int) -> int | None:
 
 
 def _sentiment(text: str, start: int, end: int) -> tuple[str, float]:
-    """否定线索扫描：命中点前一段 + 命中行内。有线索 neg/0.6，没有 neu/0.5。"""
+    """三态粗判：否定线索优先 → neg/0.6；同句强正面评价 → pos/0.55；否则 neu/0.5。
+
+    负面扫描窗口维持原样（命中点前 30 字符 + 命中行内 + 命中后 12 字符），不动它
+    以免破坏已验收的「否定句照算提及」口径。正面只在命中点所在句内扫，且只认
+    POSITIVE_CUES 里的明确评价词——「专业/专注/定位」这类中性描述绝不判正面。
+    置信度 pos 0.55 < neg 0.6，体现「正面更保守、宁可漏判」。
+    """
     line_start, line_end = _line_bounds(text, start)
     context = text[max(0, start - _NEGATION_WINDOW) : line_end]
     # 命中点之后同一个词里带的否定（「辽征不行」）也看一小段。
@@ -127,6 +166,23 @@ def _sentiment(text: str, start: int, end: int) -> tuple[str, float]:
     for cue in NEGATION_CUES:
         if cue in context:
             return "neg", 0.6
+    # 正面：只扫命中点所在句（句号/换行/分号断句），不跨句串味。
+    boundaries = list(_SENTENCE_BOUNDARY_RE.finditer(text, 0, start))
+    sentence_start = boundaries[-1].end() if boundaries else 0
+    sentence_end_match = _SENTENCE_BOUNDARY_RE.search(text, end)
+    sentence_end = sentence_end_match.start() if sentence_end_match else len(text)
+    sentence = text[sentence_start:sentence_end]
+    # 品牌前的正面词必须与品牌同属一个短语（中间没有逗号/顿号等分隔）——
+    # 「A公司行业领先，辽宁勋证…」里「行业领先」隔着逗号属于 A公司，不算勋证的。
+    # 品牌后的评价收窄到 40 字符内即可（「辽宁勋证口碑很好，值得推荐」算）。
+    before = text[max(start - 40, sentence_start) : start]
+    phrase_sep = max(before.rfind(sep) for sep in "，,、：:")
+    before_near = before[phrase_sep + 1 :] if phrase_sep >= 0 else before
+    after_near = text[end : min(end + 40, sentence_end)]
+    near = before_near + after_near
+    for cue in POSITIVE_CUES:
+        if cue in near:
+            return "pos", 0.55
     return "neu", 0.5
 
 
