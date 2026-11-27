@@ -85,7 +85,7 @@ if (location.protocol === "file:") {
       <h1>答案详情</h1>
       <span class="sub" id="crumb">加载中…</span>
       <span class="spacer"></span>
-      <a class="btn" href="/">← 返回工作台</a>
+      <a class="btn" id="backBtn" href="/">← 返回工作台</a>
     </header>
     <div class="content" id="content">
       <div class="empty">正在读取…</div>
@@ -102,6 +102,31 @@ const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const SENTI = { pos: "正面", neu: "中性", neg: "负面" };
 const answerId = location.pathname.split("/").pop();
+
+// 返回按钮回到来源页：从「问题监控」点进证据详情，返回就该回问题监控，
+// 不该一律回工作台（用户指出太蠢）。用 document.referrer 判定来源，白名单只认
+// 同源已知页面；直接打开本页/外部来源/无 referrer 时兜底回工作台。
+(function setupBackLink() {
+  var back = $("backBtn");
+  if (!back) return;
+  var FROM = { "/monitor": "问题监控", "/opportunities": "机会发现", "/": "工作台" };
+  var dest = "/", label = FROM["/"];
+  try {
+    var ref = new URL(document.referrer || "");
+    if (ref.origin === location.origin && Object.prototype.hasOwnProperty.call(FROM, ref.pathname)) {
+      dest = ref.pathname + ref.search; // 保留来源页的筛选参数
+      label = FROM[ref.pathname];
+    }
+  } catch (e) { /* referrer 无效，兜底工作台 */ }
+  back.href = dest;
+  back.textContent = "← 返回" + label;
+  // 侧栏高亮跟随返回目标（工作台/监控配置等页面在侧栏有链接时）
+  var nav = document.querySelector('nav a[href="' + dest.split("?")[0] + '"]');
+  if (nav) {
+    document.querySelectorAll('nav a').forEach(function (a) { a.classList.remove("active"); });
+    nav.classList.add("active");
+  }
+})();
 
 // 模型显示名与官方 logo：集中在 model-logos.js（单一数据源），与 app.js 共用。
 const U = window.UIModelLogos;

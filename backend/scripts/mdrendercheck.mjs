@@ -100,7 +100,15 @@ try {
       hasCity:text.indexOf('广州（总部）')>=0,
       hasLast:text.indexOf('大洋GEO')>=0,
       rawPipe:/<div>\\s*[。.]?\\s*\\|/.test(b.innerHTML),
-      cityInTable:t?t.textContent.indexOf('广州（总部）')>=0:false
+      cityInTable:t?t.textContent.indexOf('广州（总部）')>=0:false,
+      // 流式输出把句号单独换行的残片，不该渲染成独立段落/列表项
+      lonePunct:[...b.querySelectorAll('.md-body > div')].filter(function(d){
+        return /^[。，、；：！？,.!?;:)\]]+$/.test(d.textContent.trim());
+      }).length,
+      lonePunctLi:[...b.querySelectorAll('.md-body li')].filter(function(li){
+        return /^[。，、；：！？,.!?;:)\]]+$/.test(li.textContent.trim());
+      }).length,
+      h4Count:b.querySelectorAll('h4').length
     };
   })()`);
   check(tbl2.hasTable === true, "句号残行表格渲染成真 <table>", JSON.stringify(tbl2).slice(0, 100));
@@ -109,6 +117,9 @@ try {
   check(tbl2.cityInTable === true && tbl2.hasLast === true,
     "所在地列与末行数据都在表格内", `city=${tbl2.cityInTable} last=${tbl2.hasLast}`);
   check(tbl2.rawPipe === false, "无残留裸 | 句号残行", String(tbl2.rawPipe));
+  check(tbl2.lonePunct === 0 && tbl2.lonePunctLi === 0,
+    "孤立句号残片不渲染成段落/列表项", `div=${tbl2.lonePunct} li=${tbl2.lonePunctLi}`);
+  check(tbl2.h4Count >= 2, "正文标题仍正常渲染", "h4=" + tbl2.h4Count);
 
   // 3) 首页助手仍正常（公共函数没弄坏）
   await ensureLogin("/");

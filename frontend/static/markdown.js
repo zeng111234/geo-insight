@@ -98,6 +98,9 @@
         html.push("<li>" + ol[1].replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>") + "</li>");
       } else if (line.trim() === "") {
         closeList();
+      } else if (junkCell(line.trim())) {
+        // 流式输出把句号单独换行成独立行（"。"），是上一句的残片不是新段落。
+        // 跳过且不 closeList——列表项之间的句号残片不应把 <ul> 切断。
       } else {
         closeList();
         html.push("<div>" + line.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>") + "</div>");
