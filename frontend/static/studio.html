@@ -47,10 +47,16 @@
   }
   .chip:hover { border-color: #ccd2e3; }
   .chip.on { border-color: var(--accent); color: var(--accent-ink); background: var(--accent-weak); }
-  /* 文章栏：几百篇时搜索 + 分页，当前文章钉住，不让栏目撑成几十行 */
+  /* 文章栏：几百篇时搜索 + 状态筛选 + 排序 + 分页，当前文章钉住，不让栏目撑成几十行 */
   .article-search { min-width: 180px; max-width: 280px; flex: 1 1 180px; padding: 5px 10px;
     border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
     color: var(--text); font-size: var(--fs-meta); }
+  .article-filters { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .article-filters .afilter { padding: 4px 9px; border:1px solid var(--border); border-radius:999px;
+    background:var(--panel); color:var(--muted); font-size:var(--fs-caption); cursor:pointer; }
+  .article-filters .afilter.on { border-color:var(--accent); color:var(--accent-ink); background:var(--accent-weak); }
+  .article-sort { padding:4px 8px; border:1px solid var(--border); border-radius:999px;
+    background:var(--panel); color:var(--muted); font-size:var(--fs-caption); }
   .article-chips { display: flex; flex-wrap: wrap; gap: 8px; flex-basis: 100%; }
   .article-nav { display: inline-flex; align-items: center; gap: 6px; }
   .article-nav button { min-width: 26px; padding: 3px 7px; }
@@ -374,7 +380,7 @@ const PUB_TEXT = {
 };
 
 const state = { articles: [], articleId: null, article: null, channels: [], impact: null, selected: new Set(), stages: null,
-  articleQuery: "", articlePage: 1 };
+  articleQuery: "", articlePage: 1, articleStatus: "", articleSort: "new" };
 const ARTICLE_PAGE_SIZE = 12;
 
 let toastTimer = null;
@@ -432,10 +438,20 @@ function renderArticleBar() {
     return;
   }
   const q = state.articleQuery.trim().toLowerCase();
-  const matched = q
-    ? all.filter((a) => (a.title || "").toLowerCase().includes(q) ||
-        (STATUS_TEXT[a.status] || a.status).toLowerCase().includes(q))
-    : all;
+  // 状态筛选 + 搜索叠加，再按排序键排；当前文章钉住逻辑在下面独立处理
+  let matched = all.filter((a) => {
+    if (state.articleStatus && a.status !== state.articleStatus) return false;
+    if (!q) return true;
+    return (a.title || "").toLowerCase().includes(q) ||
+      (STATUS_TEXT[a.status] || a.status).toLowerCase().includes(q);
+  });
+  if (state.articleSort === "title") {
+    matched = matched.slice().sort((x, y) => (x.title || "").localeCompare(y.title || "", "zh"));
+  } else {
+    // 最新在前：created_at 降序，缺失时间排最后
+    matched = matched.slice().sort((x, y) =>
+      String(y.created_at || "").localeCompare(String(x.created_at || "")));
+  }
   const pages = Math.max(1, Math.ceil(matched.length / ARTICLE_PAGE_SIZE));
   if (state.articlePage > pages) state.articlePage = pages;
   if (state.articlePage < 1) state.articlePage = 1;
@@ -444,6 +460,15 @@ function renderArticleBar() {
   // 当前文章钉在最前：即使被搜索过滤掉也不能消失，否则用户不知道自己在哪篇
   const current = all.find((a) => a.id === state.articleId);
   const pinned = current && !slice.some((a) => a.id === current.id) ? articleChip(current, true) : "";
+  const STATUS_FILTERS = [["", "全部"], ["draft", "草稿"], ["review", "待审核"], ["published", "已发布"]];
+  const filters = STATUS_FILTERS.map(([v, label]) =>
+    '<button type="button" class="afilter' + (state.articleStatus === v ? " on" : "") +
+    '" data-status="' + v + '">' + label + "</button>").join("");
+  const sortSel = '<select id="articleSort" class="article-sort" aria-label="文章排序">' +
+    '<option value="new"' + (state.articleSort === "new" ? " selected" : "") + '>最新</option>' +
+    '<option value="title"' + (state.articleSort === "title" ? " selected" : "") + '>标题</option>' +
+    "</select>";
+  const filterBar = '<span class="article-filters">' + filters + sortSel + "</span>";
   const search = '<input id="articleSearch" class="article-search" type="search" ' +
     'placeholder="搜索标题或状态（共 ' + all.length + ' 篇）" value="' + esc(state.articleQuery) + '" ' +
     'aria-label="搜索文章" />';
@@ -458,11 +483,23 @@ function renderArticleBar() {
   const chips = slice.map((a) => articleChip(a, false)).join("") ||
     '<span class="empty">没有匹配的文章</span>';
 
-  bar.innerHTML = '<span class="pill">文章 ' + all.length + " 篇</span>" + search + nav +
+  bar.innerHTML = '<span class="pill">文章 ' + all.length + " 篇</span>" + filterBar + search + nav +
     '<span class="article-chips">' + pinned + chips + "</span>";
 
   bar.querySelectorAll(".chip").forEach((el) => {
     el.addEventListener("click", () => selectArticle(el.dataset.id));
+  });
+  bar.querySelectorAll(".afilter").forEach((el) => {
+    el.addEventListener("click", function () {
+      state.articleStatus = this.dataset.status;
+      state.articlePage = 1;
+      renderArticleBar();
+    });
+  });
+  $("articleSort").addEventListener("change", function () {
+    state.articleSort = this.value;
+    state.articlePage = 1;
+    renderArticleBar();
   });
   $("articleSearch").addEventListener("input", function () {
     state.articleQuery = this.value;

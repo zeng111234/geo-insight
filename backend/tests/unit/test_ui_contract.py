@@ -750,5 +750,19 @@ class CrossPageLinkageContractTest(unittest.TestCase):
         self.assertIn('"/studio?tracker=" + encodeURIComponent(d.tracker_id)', html, "侧栏链接没带对象")
 
 
+class ArticleFilterContractTest(unittest.TestCase):
+    """文章栏增强：状态筛选 + 排序，与搜索/分页/钉住共存。"""
+
+    def test_status_filter_and_sort_present(self):
+        html = (PROJECT_ROOT / "frontend" / "static" / "studio.html").read_text(encoding="utf-8")
+        self.assertIn('articleStatus: ""', html, "state 缺状态筛选字段")
+        self.assertIn('articleSort: "new"', html, "state 缺排序字段")
+        self.assertIn('class="afilter', html, "缺状态筛选按钮")
+        self.assertIn('id="articleSort"', html, "缺排序下拉")
+        # 筛选逻辑必须真的按 status 过滤，不能只画 UI
+        self.assertIn("state.articleStatus && a.status !== state.articleStatus", html, "筛选没生效")
+        self.assertIn('state.articleSort === "title"', html, "排序没生效")
+
+
 if __name__ == "__main__":
     unittest.main()
