@@ -227,6 +227,16 @@
   .matrix td.diag { background: var(--subtle); color: var(--muted); text-align: center; }
   .cmp-bar { display: block; height: 7px; background: var(--subtle); border-radius: 999px; overflow: hidden; }
   .cmp-bar > span { display: block; height: 100%; background: var(--accent); }
+  /* 问题名即入口：整格可点，hover 有下划线，不靠额外的"查看"列。 */
+  .q-link { color: var(--accent-ink); text-decoration: none; cursor: pointer; }
+  .q-link:hover { text-decoration: underline; }
+  .q-legend { padding: 9px 12px; border-top: 1px solid var(--border);
+    font-size: var(--fs-caption); line-height: 1.7; color: var(--muted); background: var(--subtle); }
+  .q-legend b { color: var(--text-body); font-weight: 600; }
+  .q-detail { display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
+    padding: 9px 14px; border-bottom: 1px solid var(--border); background: var(--subtle);
+    font-size: var(--fs-caption); }
+  .q-detail b { font-size: var(--fs-body); color: var(--text-strong); }
 </style>
 </head>
 <body>
@@ -383,6 +393,9 @@
     tab: "dashboard",
     questions: [],
     questionId: "",
+    // 从「分问题表现」点进来时，focus 锁定答案页签的问题选择。
+    // 与 filterQuestion（全局筛选）分开：点某条问题不该顺手改掉看板口径。
+    focus: "",
     filterQuestion: "",
     filterModel: "",
     filterClient: "",
@@ -427,6 +440,7 @@
       tracker: q.get("tracker") || "",
       citeView: q.get("citeView") === "monitored" ? "monitored" : "all",
       answerView: q.get("view") === "table" ? "table" : "reading",
+      focus: q.get("focus") || "",
       filterQuestion: q.get("question") || "",
       filterModel: q.get("model") || "",
       filterClient: q.get("client") || "",
@@ -516,6 +530,8 @@
     else url.searchParams.delete("g");
     if (state.tab === "answers" && state.answerView === "table") url.searchParams.set("view", "table");
     else url.searchParams.delete("view");
+    if (state.tab === "answers" && state.focus) url.searchParams.set("focus", state.focus);
+    else url.searchParams.delete("focus");
     if (push) history.pushState({ tab: state.tab }, "", url);
     else history.replaceState({ tab: state.tab }, "", url);
   }
@@ -661,6 +677,10 @@
       '<div class="s">分母为提及样本 ' + G.num(senti.base) + " 条</div></div>";
 
     // 分问题表现：样本不足 / 未采集要分开标，不能都显示成 0%
+    // 问题名可直接点进该问题的答案明细：从表格到证据只差一次点击，不用再
+    // 回到答案页签手动找问题（用户明确要求"直接点击就能看到问题详情"）。
+    var curBrand = currentTracker();
+    var brandName = curBrand ? (curBrand.brand_name || curBrand.name || "") : "";
     var qRows = ((perf && perf.items) || []).map(function (q) {
       var rateCell = q.status === "ok"
         ? fmtPct(q.mention_rate)
@@ -670,8 +690,19 @@
       var bar = q.status === "ok"
         ? '<span class="cmp-bar"><span style="width:' + (q.mention_rate * 100).toFixed(1) + '%"></span></span>'
         : "";
-      return "<tr><td>" + esc(q.text) + "</td>" +
-        '<td><span class="tag ' + (q.tier === "core" ? "core" : "") + '">' +
+      var detailUrl = "/monitor?tab=answers&tracker=" + encodeURIComponent(state.trackerId) +
+        "&focus=" + encodeURIComponent(q.question_id);
+      // 问题里直接写品牌名＝自问自答，提及率必然虚高。明标出来，别让用户
+      // 把 100% 当作"监控效果好"的证据。
+      var named = brandName && q.text.indexOf(brandName) >= 0;
+      var tierTip = q.tier === "core"
+        ? "核心问题：高频通用问法，每天采样 3 次"
+        : "长尾问题：更具体的搜索句，每天采样 1 次";
+      return "<tr><td>" +
+        '<a class="q-link" href="' + detailUrl + '" title="查看该问题的答案明细">' + esc(q.text) + "</a>" +
+        (named ? ' <span class="tag warn" title="问题直接写出品牌名，提及率会虚高，参考价值低">含品牌名</span>' : "") +
+        "</td>" +
+        '<td><span class="tag ' + (q.tier === "core" ? "core" : "") + '" title="' + esc(tierTip) + '">' +
         (q.tier === "core" ? "核心" : "长尾") + "</span></td>" +
         '<td class="num">' + G.num(q.samples) + "</td>" +
         '<td class="num">' + rateCell + "</td>" +
@@ -726,7 +757,12 @@
       '<th class="num">样本</th><th class="num">提及率</th><th class="num">均位</th>' +
       '<th>对比</th></tr></thead><tbody>' +
       (qRows || '<tr><td colspan="6"><div class="empty">当前没有启用中的问题</div></td></tr>') +
-      "</tbody></table></div></div>" +
+      "</tbody></table></div>" +
+      '<div class="q-legend">' +
+      "<b>核心</b>＝高频通用问法（每天 3 次采样）；<b>长尾</b>＝更具体、搜索量低但意图明确的句子（每天 1 次）。" +
+      "单题样本少于 " + G.num(perf.totals.min_samples) + " 条时只标「样本少·待积累」，不显示提及率——" +
+      "避免 1 条样本的 100% 被误读成稳定表现。点问题名看这条问题的全部答案明细。" +
+      "</div></div>" +
       '<div class="dash-card"><div class="dash-head">提及率趋势' +
       '<span>虚线＝无样本区间</span></div>' + trendBox + citeBox + "</div>" +
       "</div>" +
@@ -755,14 +791,24 @@
       '<button type="button" data-view="reading" class="' + (state.answerView === "reading" ? "on" : "") + '">阅读</button>' +
       '<button type="button" data-view="table" class="' + (state.answerView === "table" ? "on" : "") + '">表格</button>' +
       "</span>";
+    var activeQ = state.questions.filter(function (q) { return q.id === state.questionId; })[0];
+    var qDetail = activeQ
+      ? '<div class="q-detail"><b>问题详情 · ' + esc(activeQ.text) + "</b>" +
+        '<span class="tag ' + (activeQ.tier === "core" ? "core" : "") + '">' +
+        (activeQ.tier === "core" ? "核心 · 每天 3 次采样" : "长尾 · 每天 1 次采样") + "</span>" +
+        '<span class="muted">下面是这条问题的全部答案与证据</span></div>'
+      : "";
     box.innerHTML = '<div class="ans-toolbar"><span class="muted">监控问题</span>' +
       '<select id="qSelect" aria-label="监控问题">' + (opts || '<option value="">没有问题</option>') + "</select>" +
       '<span class="spacer"></span>' + viewBtn + '<span class="muted" id="ansMeta">—</span></div>' +
+      qDetail +
       '<div class="ans-split">' +
         '<div class="ans-main" id="ansList"><div class="empty">加载中…</div></div>' +
       "</div>";
     $("qSelect").addEventListener("change", function () {
       state.questionId = this.value;
+      state.focus = this.value;
+      syncUrl(true);
       state.selectedAnswer = "";
       G.pagerReset("mon-answers");
       loadAnswerPage();
@@ -1761,6 +1807,7 @@
     // 问题列表属于旧对象，必须清空；模型和日期是可跨对象继承的筛选，保留。
     state.questionId = "";
     state.questions = [];
+    state.focus = "";
     state.filterQuestion = "";
     G.pagerReset("mon-answers");
     syncUrl(true);
@@ -1984,6 +2031,7 @@
     state.granularity = q.granularity;
     state.citeView = q.citeView;
     state.answerView = q.answerView;
+    state.focus = q.focus;
     state.filterQuestion = q.filterQuestion;
     state.filterModel = q.filterModel;
     state.filterClient = q.filterClient;
@@ -1994,6 +2042,10 @@
       $("tracker").value = state.trackerId;
       state.questionId = "";
       state.questions = [];
+      state.focus = "";
+    }
+    if (state.focus && state.questions.some(function (x) { return x.id === state.focus; })) {
+      state.questionId = state.focus;
     }
     renderTrackerList();
     renderHead();
@@ -2007,6 +2059,7 @@
     state.granularity = q.granularity;
     state.citeView = q.citeView;
     state.answerView = q.answerView;
+    state.focus = q.focus;
     state.filterQuestion = q.filterQuestion;
     state.filterModel = q.filterModel;
     state.filterClient = q.filterClient;
@@ -2028,6 +2081,12 @@
     renderTrackerList();
     renderHead();
     await loadQuestions();
+    // 问题详情链接带 focus：加载完问题列表再锁定，否则会被默认选中第一题冲掉。
+    if (state.focus && state.questions.some(function (x) { return x.id === state.focus; })) {
+      state.questionId = state.focus;
+    } else {
+      state.focus = "";
+    }
     renderTabs();
     syncUrl(false);
     if (!wanted) { $("tabBody").innerHTML = G.empty("还没有监控对象"); return; }

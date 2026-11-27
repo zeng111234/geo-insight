@@ -1830,23 +1830,44 @@ async def questions(request: Request):
 
 
 async def question_tier(request: Request):
+    """PATCH /v1/questions/{id}：改层级和/或文本。
+
+    tier 单独提交时返回值与旧版完全一致（FR-012 次日生效）。text 单独提交
+    用来修正"问题里直接写品牌名"这种无效问法——历史样本按 question_id
+    关联，改名不会丢样本。
+    """
     payload = await _json_body(request)
     if isinstance(payload, JSONResponse):
         return payload
     tier = payload.get("tier")
-    if tier not in {"core", "long_tail"}:
+    text = payload.get("text")
+    if tier is None and text is None:
+        return _error(request, "VALIDATION_ERROR", "tier 或 text 至少给一个")
+    if tier is not None and tier not in {"core", "long_tail"}:
         return _error(request, "VALIDATION_ERROR", "tier must be core|long_tail")
+    if text is not None and not isinstance(text, str):
+        return _error(request, "VALIDATION_ERROR", "text must be a string")
     conn = db.connect()
     try:
+        result = {}
         try:
-            updated = config_repo.update_question_tier(
-                conn, request.path_params["question_id"], tier, _now()
-            )
+            if text is not None:
+                changed = config_repo.update_question_text(
+                    conn, request.path_params["question_id"], text
+                )
+                if changed is None:
+                    return _error(request, "NOT_FOUND", "question not found", 404)
+                result.update(changed)
+            if tier is not None:
+                updated = config_repo.update_question_tier(
+                    conn, request.path_params["question_id"], tier, _now()
+                )
+                if updated is None:
+                    return _error(request, "NOT_FOUND", "question not found", 404)
+                result.update(updated)
         except ValueError as exc:
             return _error(request, "VALIDATION_ERROR", str(exc))
-        if updated is None:
-            return _error(request, "NOT_FOUND", "question not found", 404)
-        return JSONResponse(updated)
+        return JSONResponse(result)
     finally:
         conn.close()
 

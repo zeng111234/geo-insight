@@ -484,6 +484,55 @@ def import_questions(
     return {"created": created, "duplicates": duplicates, "question_set_id": set_id}
 
 
+def update_question_text(
+    conn: sqlite3.Connection, question_id: str, text: str
+) -> dict | None:
+    """改写问题文本（历史采样按 question_id 关联，不丢样本）。
+
+    品牌全名直报的问法会让提及率必然为 100%，是自问自答、没有信息量；
+    这种问题必须能在线改成中性的用户搜索句。归一化文本同步更新，
+    同一问题集内仍然去重。
+    """
+    text = (text or "").strip()
+    if not text:
+        raise ValueError("text must not be empty")
+    if len(text) > 500:
+        raise ValueError("text too long (max 500)")
+    row = conn.execute(
+        """SELECT q.id, q.text, q.normalized_text, q.question_set_id
+           FROM question q WHERE q.id = ?""",
+        (question_id,),
+    ).fetchone()
+    if not row:
+        return None
+    key = normalize(text)
+    if key == row["normalized_text"]:
+        return {
+            "id": question_id,
+            "previous_text": row["text"],
+            "text": row["text"],
+            "changed": False,
+        }
+    dup = conn.execute(
+        """SELECT id FROM question
+           WHERE question_set_id = ? AND normalized_text = ? AND id != ?""",
+        (row["question_set_id"], key, question_id),
+    ).fetchone()
+    if dup:
+        raise ValueError("question already exists in this set")
+    conn.execute(
+        "UPDATE question SET text = ?, normalized_text = ? WHERE id = ?",
+        (text, key, question_id),
+    )
+    conn.commit()
+    return {
+        "id": question_id,
+        "previous_text": row["text"],
+        "text": text,
+        "changed": True,
+    }
+
+
 def update_question_tier(
     conn: sqlite3.Connection, question_id: str, tier: str, now: str
 ) -> dict | None:
