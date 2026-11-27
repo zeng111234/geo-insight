@@ -66,6 +66,12 @@ class MarkdownRenderContractTest(unittest.TestCase):
         # 数据行判定含标点残片分支（不能只认 | 开头）
         self.assertIn("^[。，、；：！？,.!?;:)", self.md)
 
+    def test_lone_punctuation_line_skipped(self):
+        """正文里孤立的 '。' 独立成行是流式残片，不能渲染成段落/列表项。"""
+        self.assertIn("junkCell(line.trim())", self.md)
+        # 跳过时不 closeList——列表项之间的句号残片不应切断 <ul>
+        self.assertIn("跳过且不 closeList", self.md)
+
     def test_table_css_present(self):
         """表格样式在公共 app.css（所有页面共用），否则渲染出的表格没排版。"""
         css = (STATIC / "app.css").read_text(encoding="utf-8")
