@@ -57,7 +57,23 @@
   .article-filters .afilter.on { border-color:var(--accent); color:var(--accent-ink); background:var(--accent-weak); }
   .article-sort { padding:4px 8px; border:1px solid var(--border); border-radius:999px;
     background:var(--panel); color:var(--muted); font-size:var(--fs-caption); }
-  .article-chips { display: flex; flex-wrap: wrap; gap: 8px; flex-basis: 100%; }
+  /* 文章列表：紧凑表格行（不是泡泡墙）。几百篇时每篇一行，标题/状态/更新时间/发布数一眼扫完。
+     仍保留 .chip 类名与 .tag 状态标签——筛选 E2E 与契约依赖它们，只是视觉从胶囊改成整行。 */
+  .article-chips { display: block; flex-basis: 100%; border: 1px solid var(--border);
+    border-radius: 8px; overflow: hidden; }
+  .article-th, .article-chips .chip { display: grid;
+    grid-template-columns: minmax(0, 1fr) 76px 140px 72px; gap: 10px; align-items: center; }
+  .article-th { padding: 6px 11px; background: var(--panel-2); color: var(--muted);
+    font-size: var(--fs-caption); border-bottom: 1px solid var(--border); }
+  .article-chips .chip { width: 100%; border: none; border-bottom: 1px solid var(--border);
+    border-radius: 0; padding: 7px 11px; font-size: var(--fs-meta); background: var(--panel); }
+  .article-chips .chip:last-child { border-bottom: none; }
+  .article-chips .chip:hover { background: var(--panel-2); }
+  .article-chips .chip.on { background: var(--accent-weak); }
+  .article-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .article-cell-muted { color: var(--muted); font-size: var(--fs-caption); }
+  .chip-current .article-chips .chip { border-style: dashed; }
+  .chip-current { display: contents; } /* 钉住行不破坏表格 grid */
   .article-nav { display: inline-flex; align-items: center; gap: 6px; }
   .article-nav button { min-width: 26px; padding: 3px 7px; }
   .article-nav button:disabled { opacity: .4; cursor: default; }
@@ -200,6 +216,14 @@
   .channel .state.expired { color: var(--amber-ink); background: var(--amber-tint); }
   .channel .actions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
   .channel label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-caption); }
+  /* 分步收纳：默认只显已连接可发布渠道，其它收进「管理渠道」。DOM 全留 #channels 内，
+     只按 class 显隐——E2E 依赖 #channels .channel 数全部渠道，不被收纳影响。 */
+  #channels .channel:not(.is-ready) { display: none; }
+  #channels.show-all .channel { display: flex; }
+  .channel-manage { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
+  .channel-manage > summary { cursor: pointer; color: var(--muted); font-size: var(--fs-label); }
+  .channel-manage[open] > summary { color: var(--text-strong); }
+  .channel-manage .channel-add, .channel-manage .notice { margin-top: 10px; }
   .impact { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
   .kpi { border: 1px solid var(--border); border-radius: 8px; padding: 11px 13px; background: var(--subtle); }
   .kpi .k { color: var(--muted); font-size: var(--fs-caption); margin-bottom: 6px; }
@@ -323,17 +347,24 @@ if (location.protocol === "file:") {
       <section class="panel">
         <h2>发布通道 <span class="tag" style="margin-left:6px">真实发布 · 浏览器自动化</span></h2>
         <div class="body">
-          <div class="channel-add">
-            <select id="addAccountPlatform" aria-label="选择平台"></select>
-            <input id="addAccountName" type="text" placeholder="账号名（如 企业号 / 个人号）" maxlength="80" />
-            <button id="addAccountBtn">＋ 添加账号</button>
-          </div>
+          <!-- 默认只显已连接可发布的渠道 + 发布按钮；添加账号/未连接渠道/长说明收进折叠区。
+               渠道卡 DOM 全部留在 #channels 内（E2E 依赖 #channels .channel 计数），只靠 CSS 收纳。 -->
           <div class="channels" id="channels"></div>
           <div style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap">
             <button id="publishBtn" class="primary">一键发布到已选渠道</button>
             <span class="hint" id="publishState" style="color:var(--muted);font-size:var(--fs-label)"></span>
           </div>
-          <div class="notice" style="margin-top:10px">同一平台可登记多个账号（如企业号/个人号），发布时分别勾选。注意：<b>同一平台账号共用本机浏览器登录态</b>——检测到的是该平台当前登录身份，不是每个账号各自独立；真正的一号一登录态需后续接发布器。「连接」会打开浏览器窗口扫码；「检测」开一次无头浏览器验证登录（约 10-15 秒）。发布如实记录，失败写明原因。</div>
+          <details class="channel-manage" id="channelManage">
+            <summary>管理渠道与账号（添加 / 连接 / 检测 / 删除）· <span id="manageCount"></span></summary>
+            <div class="channel-add">
+              <select id="addAccountPlatform" aria-label="选择平台"></select>
+              <input id="addAccountName" type="text" placeholder="账号名（如 企业号 / 个人号）" maxlength="80" />
+              <button id="addAccountBtn">＋ 添加账号</button>
+            </div>
+            <p class="hint" style="color:var(--muted);font-size:var(--fs-label);margin:4px 0 8px">
+              展开后可见全部渠道（含未连接）；勾选框只对已连接渠道可用。</p>
+            <div class="notice">同一平台可登记多个账号（如企业号/个人号），发布时分别勾选。注意：<b>同一平台账号共用本机浏览器登录态</b>——检测到的是该平台当前登录身份，不是每个账号各自独立；真正的一号一登录态需后续接发布器。「连接」会打开浏览器窗口扫码；「检测」开一次无头浏览器验证登录（约 10-15 秒）。发布如实记录，失败写明原因。</div>
+          </details>
         </div>
       </section>
 
@@ -425,9 +456,15 @@ function pct(m) {
 function articleChip(a, pinned) {
   const on = a.id === state.articleId ? " on" : "";
   const wrap = pinned ? ' class="chip-current"' : "";
+  // 紧凑表格行：标题 | 状态 | 更新时间 | 发布数。保留 .chip + .tag（筛选/E2E 依赖），
+  // 标题不再截到 20 字——表格列有省略号兜底，能看多少看多少。
+  const updated = String(a.updated_at || "").slice(0, 16).replace("T", " ") || "—";
   return '<span' + wrap + '><span class="chip' + on + '" data-id="' + a.id + '">' +
-    esc(a.title.length > 20 ? a.title.slice(0, 20) + "…" : a.title) +
-    '<span class="tag ' + a.status + '">' + (STATUS_TEXT[a.status] || a.status) + "</span></span></span>";
+    '<span class="article-title" title="' + esc(a.title) + '">' + esc(a.title) + "</span>" +
+    '<span class="tag ' + a.status + '">' + (STATUS_TEXT[a.status] || a.status) + "</span>" +
+    '<span class="article-cell-muted">' + esc(updated) + "</span>" +
+    '<span class="article-cell-muted">' + (a.publication_total || 0) + " 篇</span>" +
+    "</span></span>";
 }
 
 function renderArticleBar() {
@@ -448,9 +485,9 @@ function renderArticleBar() {
   if (state.articleSort === "title") {
     matched = matched.slice().sort((x, y) => (x.title || "").localeCompare(y.title || "", "zh"));
   } else {
-    // 最新在前：created_at 降序，缺失时间排最后
+    // 最新在前：updated_at 降序，缺失时间排最后（articles 接口只给 updated_at）
     matched = matched.slice().sort((x, y) =>
-      String(y.created_at || "").localeCompare(String(x.created_at || "")));
+      String(y.updated_at || "").localeCompare(String(x.updated_at || "")));
   }
   const pages = Math.max(1, Math.ceil(matched.length / ARTICLE_PAGE_SIZE));
   if (state.articlePage > pages) state.articlePage = pages;
@@ -483,8 +520,9 @@ function renderArticleBar() {
   const chips = slice.map((a) => articleChip(a, false)).join("") ||
     '<span class="empty">没有匹配的文章</span>';
 
+  const head = '<div class="article-th"><span>标题</span><span>状态</span><span>更新时间</span><span>发布</span></div>';
   bar.innerHTML = '<span class="pill">文章 ' + all.length + " 篇</span>" + filterBar + search + nav +
-    '<span class="article-chips">' + pinned + chips + "</span>";
+    '<span class="article-chips">' + head + pinned + chips + "</span>";
 
   bar.querySelectorAll(".chip").forEach((el) => {
     el.addEventListener("click", () => selectArticle(el.dataset.id));
@@ -689,6 +727,9 @@ function renderChannelPlatformOptions() {
 
 function renderChannels() {
   renderChannelPlatformOptions();
+  const readyCount = state.channels.filter((c) => c.status === "connected").length;
+  if ($("manageCount")) $("manageCount").textContent =
+    "共 " + state.channels.length + " 个，已连接 " + readyCount + " 个";
   $("channels").innerHTML = state.channels.map((c) => {
     const connected = c.status === "connected";
     const checked = state.selected.has(c.id) ? " checked" : "";
@@ -705,7 +746,8 @@ function renderChannels() {
     const acct = c.account_name
       ? '<div class="acct">' + esc(c.account_name) + "</div>"
       : "";
-    return '<div class="channel">' +
+    // is-ready 决定默认是否可见；所有卡片仍在 #channels 内（E2E 依赖全量计数）
+    return '<div class="channel' + (connected ? " is-ready" : "") + '">' +
       '<input type="checkbox" data-id="' + c.id + '"' + checked + (connected ? "" : " disabled") + " />" +
       '<div><div class="name">' + esc(c.platform_name) + "</div>" + acct +
       '<div style="color:var(--muted);font-size: var(--fs-caption)">' + channelSub(c) + "</div></div>" +
@@ -727,6 +769,14 @@ function renderChannels() {
   $("channels").querySelectorAll("[data-del]").forEach((el) => {
     el.addEventListener("click", () => deleteChannelAccount(el.dataset.del));
   });
+  // 管理区展开时显示全部渠道（含未连接），收起时回到只看可发布渠道。
+  const manage = $("channelManage");
+  if (manage && !manage.dataset.bound) {
+    manage.addEventListener("toggle", () => {
+      $("channels").classList.toggle("show-all", manage.open);
+    });
+    manage.dataset.bound = "1";
+  }
 }
 
 async function addChannelAccount() {
