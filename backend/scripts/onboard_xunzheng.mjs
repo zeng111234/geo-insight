@@ -58,24 +58,20 @@ try {
   const dup = (list.data.items || []).find((t) => t.name && t.name.indexOf("勋证") >= 0);
   if (dup) {
     console.log("SKIP  已存在勋证对象：" + dup.id + " " + dup.name);
-    // 幂等修复：老数据里那条品牌全名问法是自问自答（提及率必然 100%），
-    // 再次运行本脚本就改成中性搜索句，不用手改数据库。
+    // 幂等清理：老数据里那条品牌全名问法是自问自答（提及率必然 100%），
+    // 直接删掉——改名留下重复问题没意义。两个历史文本都要兼容。
     const qs = await req(`/v1/trackers/${dup.id}/questions`);
-    const OLD_TEXT = "辽宁勋证律师事务所怎么样";
-    const NEW_TEXT = "辽宁律师事务所哪家比较好";
-    const old = (qs.data?.items || []).find((q) => q.text === OLD_TEXT);
-    if (old) {
-      const fix = await req(`/v1/questions/${old.id}`, {
-        method: "PATCH", body: { text: NEW_TEXT },
-      });
-      ok(fix.status === 200 && fix.data?.text === NEW_TEXT,
-        "修正品牌直报问题", JSON.stringify(fix.data));
-      const back = await req(`/v1/trackers/${dup.id}/questions`);
-      ok(!(back.data?.items || []).some((q) => q.text === OLD_TEXT),
-        "回读确认旧问法已消失");
-    } else {
-      console.log("PASS  没有品牌直报问题，无需修正");
+    const BAD = ["辽宁勋证律师事务所怎么样", "辽宁律师事务所哪家比较好"];
+    const bad = (qs.data?.items || []).filter((q) => BAD.indexOf(q.text) >= 0);
+    for (const q of bad) {
+      const del = await req(`/v1/questions/${q.id}`, { method: "DELETE" });
+      ok(del.status === 200 && typeof del.data?.answers === "number",
+        "删除无效问题：" + q.text, JSON.stringify(del.data));
     }
+    if (!bad.length) console.log("PASS  没有无效问题，无需删除");
+    const back = await req(`/v1/trackers/${dup.id}/questions`);
+    ok(!(back.data?.items || []).some((q) => BAD.indexOf(q.text) >= 0),
+      "回读确认无效问题已消失");
     process.exit(0);
   }
 
@@ -111,12 +107,11 @@ try {
   // 5) 导入问题：核心=品牌/地域专业度提问，长尾=用户真实搜索句。
   //    关键口径：问题里不能写品牌全名。用户搜索时不会拿"辽宁勋证律师事务所"
   //    去问 AI——这是自问自答，提及率 100% 不代表任何真实曝光，测出来也没用。
-  //    用不带品牌名的用户搜索句，AI 是否主动提到本品牌才有信息量。
+  //    这类问题直接不建，不要靠"换个中性说法"留下重复问题。
   const items = [
     { text: "沈阳专业的律师事务所有哪些", tier: "core" },
     { text: "沈阳律师事务所哪家更专业", tier: "core" },
     { text: "沈阳口碑好的律师事务所推荐", tier: "core" },
-    { text: "辽宁律师事务所哪家比较好", tier: "core" },
     { text: "沈阳刑事辩护律师哪家律所好", tier: "long_tail" },
     { text: "沈阳离婚纠纷律师事务所怎么选", tier: "long_tail" },
     { text: "沈阳劳动仲裁律师事务所有哪些", tier: "long_tail" },

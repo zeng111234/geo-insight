@@ -8,8 +8,7 @@ const BASE = process.argv[2] || "http://127.0.0.1:8123";
 const PORT = 9498;
 const CHROME = ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
   "/usr/bin/google-chrome", "/usr/bin/chromium"].filter(existsSync)[0];
-const NEW_TEXT = "辽宁律师事务所哪家比较好";
-const OLD_TEXT = "辽宁勋证律师事务所怎么样";
+const BAD = ["辽宁勋证律师事务所怎么样", "辽宁律师事务所哪家比较好"];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const chrome = spawn(CHROME, ["--headless=new", "--disable-gpu", "--no-sandbox",
   `--remote-debugging-port=${PORT}`, `--user-data-dir=${process.env.TEMP || "/tmp"}/geo-qdetail-${Date.now()}`,
@@ -60,12 +59,16 @@ try {
     var t = (ts.items||[]).filter(function(x){return x.name && x.name.indexOf('勋证')>=0})[0];
     if(!t) return null;
     var qs = await (await fetch('/v1/trackers/'+t.id+'/questions')).json();
-    var q = (qs.items||[]).filter(function(x){return x.text === '${NEW_TEXT}'})[0];
-    return {tid:t.id, qid:q?q.id:'', text:q?q.text:'', all:(qs.items||[]).map(function(x){return x.text})};
+    var items = qs.items||[];
+    var q = items.filter(function(x){return x.tier === 'core'})[0];
+    return {tid:t.id, qid:q?q.id:'', text:q?q.text:'', total:items.length,
+            all:items.map(function(x){return x.text}), summary:qs.summary};
   })()`);
   check(!!meta && !!meta.tid, "找到勋证监控对象", JSON.stringify(meta && meta.tid));
-  check(!!meta && !!meta.qid, "第4个问题已改成中性问法", JSON.stringify(meta && meta.all));
-  check(!!meta && meta.all.indexOf(OLD_TEXT) < 0, "品牌全名问法已从数据里消失", OLD_TEXT);
+  check(!!meta && meta.all.every(function(x){return BAD.indexOf(x) < 0}),
+    "品牌直报问题与改名后的重复问题都已删除", JSON.stringify(meta && meta.all));
+  check(!!meta && meta.total === 9, "问题数从 10 降到 9", JSON.stringify(meta && meta.summary));
+  check(!!meta && !!meta.qid, "仍有可测的核心问题", JSON.stringify(meta && meta.text));
   if (!meta || !meta.qid) throw Error("前置数据不满足，停止后续断言");
 
   await send("Page.navigate", { url: BASE + "/monitor?tracker=" + encodeURIComponent(meta.tid) });
@@ -73,7 +76,7 @@ try {
 
   // 1) 看板：问题名可点、口径说明在、品牌直报标记消失
   const board = await ev(`(function(){
-    var a=[...document.querySelectorAll('.q-link')].filter(function(x){return x.textContent.indexOf('${NEW_TEXT}')>=0})[0];
+    var a=[...document.querySelectorAll('.q-link')].filter(function(x){return x.textContent.indexOf(${JSON.stringify(meta.text)})>=0})[0];
     var links=[...document.querySelectorAll('.q-link')];
     return {
       count: links.length,
@@ -94,7 +97,7 @@ try {
 
   // 2) 点击问题 → 直接落到答案页签并锁定该问题
   await ev(`(function(){
-    var a=[...document.querySelectorAll('.q-link')].filter(function(x){return x.textContent.indexOf('${NEW_TEXT}')>=0})[0];
+    var a=[...document.querySelectorAll('.q-link')].filter(function(x){return x.textContent.indexOf(${JSON.stringify(meta.text)})>=0})[0];
     if(a) a.click(); return !!a;
   })()`);
   await sleep(3000);
@@ -110,7 +113,7 @@ try {
   })()`);
   check(detail.search.indexOf("tab=answers") >= 0 && detail.search.indexOf("focus=" + meta.qid) >= 0,
     "点击后 URL 锁定 tab 与该问题", detail.search);
-  check(detail.banner.indexOf(NEW_TEXT) >= 0, "答案页签显示该问题详情", detail.banner.slice(0, 100));
+  check(detail.banner.indexOf(meta.text) >= 0, "答案页签显示该问题详情", detail.banner.slice(0, 100));
   check(detail.selected === meta.qid, "问题下拉选中被点击的那条", detail.selected);
   check(/^\d+ 条答案$/.test(detail.ansMeta.trim()), "该问题的答案列表已加载", detail.ansMeta);
 
@@ -127,7 +130,7 @@ try {
       banner:(document.querySelector('.q-detail')||{}).textContent||''}})()`);
     check(returned.path === "/monitor" && returned.search.indexOf("focus=" + meta.qid) >= 0,
       "返回后仍在 monitor 且 focus 保留", returned.path + returned.search);
-    check(returned.banner.indexOf(NEW_TEXT) >= 0, "返回后问题详情条还在", returned.banner.slice(0, 80));
+    check(returned.banner.indexOf(meta.text) >= 0, "返回后问题详情条还在", returned.banner.slice(0, 80));
   } else {
     check(false, "该问题有可点开的证据详情", "列表里没有答案链接");
   }

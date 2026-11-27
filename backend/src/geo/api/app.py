@@ -1872,6 +1872,22 @@ async def question_tier(request: Request):
         conn.close()
 
 
+async def question_delete(request: Request):
+    """DELETE /v1/questions/{id}：删掉一条问题及其样本与证据。
+
+    用于清理设计无效的问题。样本按 answer_id 级联清理，避免留下不在任何
+    问题下、却仍被全局指标计入的孤儿数据。
+    """
+    conn = db.connect()
+    try:
+        deleted = config_repo.delete_question(conn, request.path_params["question_id"])
+        if deleted is None:
+            return _error(request, "NOT_FOUND", "question not found", 404)
+        return JSONResponse(deleted)
+    finally:
+        conn.close()
+
+
 async def sampling_plan(request: Request):
     conn = db.connect()
     try:
@@ -2346,6 +2362,7 @@ def create_app() -> Starlette:
         Route(f"{settings.api_prefix}/trackers/{{tracker_id}}/question-sets", question_sets, methods=["GET", "POST"]),
         Route(f"{settings.api_prefix}/question-sets/{{set_id}}", question_set_detail, methods=["PATCH"]),
         Route(f"{settings.api_prefix}/questions/{{question_id}}", question_tier, methods=["PATCH"]),
+        Route(f"{settings.api_prefix}/questions/{{question_id}}", question_delete, methods=["DELETE"]),
         Route(f"{settings.api_prefix}/trackers/{{tracker_id}}/sampling-plan", sampling_plan),
         Route(
             f"{settings.api_prefix}/trackers/{{tracker_id}}/collection-health", collection_health,

@@ -533,6 +533,60 @@ def update_question_text(
     }
 
 
+def delete_question(conn: sqlite3.Connection, question_id: str) -> dict | None:
+    """彻底删除一条问题，连同它的样本和证据。
+
+    用于清掉设计上无效的问题：把品牌全名写进问题会让它必然 100% 提及，
+    自问自答没有信息量。这类问题的历史样本同样不该留在分母里污染全局指标，
+    所以按 answer_id 把 mention/citation/answer_block/answer_correction 一并清掉。
+    article.question_id 可空，只解绑不删文章（内容本身与问题无关）。
+    """
+    row = conn.execute(
+        "SELECT q.id, q.text FROM question q WHERE q.id = ?", (question_id,)
+    ).fetchone()
+    if not row:
+        return None
+    answer_ids = [r["id"] for r in conn.execute(
+        "SELECT id FROM answer WHERE question_id = ?", (question_id,)
+    ).fetchall()]
+    result = {
+        "id": question_id,
+        "text": row["text"],
+        "answers": len(answer_ids),
+        "mentions": 0,
+        "citations": 0,
+        "blocks": 0,
+        "corrections": 0,
+        "run_items": 0,
+        "articles_detached": 0,
+    }
+    if answer_ids:
+        marks = ",".join("?" for _ in answer_ids)
+        for table, key in (
+            ("mention", "mentions"),
+            ("citation", "citations"),
+            ("answer_block", "blocks"),
+            ("answer_correction", "corrections"),
+        ):
+            result[key] = conn.execute(
+                f"SELECT COUNT(*) FROM {table} WHERE answer_id IN ({marks})", answer_ids
+            ).fetchone()[0]
+            conn.execute(
+                f"DELETE FROM {table} WHERE answer_id IN ({marks})", answer_ids
+            )
+    result["run_items"] = conn.execute(
+        "SELECT COUNT(*) FROM run_item WHERE question_id = ?", (question_id,)
+    ).fetchone()[0]
+    conn.execute("DELETE FROM run_item WHERE question_id = ?", (question_id,))
+    conn.execute("DELETE FROM answer WHERE question_id = ?", (question_id,))
+    result["articles_detached"] = conn.execute(
+        "UPDATE article SET question_id = NULL WHERE question_id = ?", (question_id,)
+    ).rowcount
+    conn.execute("DELETE FROM question WHERE id = ?", (question_id,))
+    conn.commit()
+    return result
+
+
 def update_question_tier(
     conn: sqlite3.Connection, question_id: str, tier: str, now: str
 ) -> dict | None:

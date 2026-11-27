@@ -73,19 +73,37 @@ class QuestionTextEditContractTest(unittest.TestCase):
         self.assertIn('normalized_text = ? WHERE id = ?', repo, "归一化文本没同步更新")
         self.assertIn("question already exists in this set", repo, "改名没做同集去重")
 
-    def test_onboard_uses_neutral_question(self):
+    def test_onboard_drops_bad_question_instead_of_renaming(self):
         script = ONBOARD.read_text(encoding="utf-8")
+        # 导入清单里既不能有品牌全名问法，也不能有改名后的重复问法。
+        # 这两个字符串仍要出现在清理用的 BAD 列表里，所以只检查导入块。
+        import_block = script.split("const items = [", 1)[1].split("];", 1)[0]
         self.assertNotIn(
-            "{ text: \"辽宁勋证律师事务所怎么样\", tier: \"core\" }",
-            script,
-            "脚本还在导入品牌全名问法",
+            "辽宁勋证律师事务所怎么样", import_block, "脚本还在导入品牌全名问法"
+        )
+        self.assertNotIn(
+            "辽宁律师事务所哪家比较好", import_block, "脚本还在导入改名后的重复问法"
         )
         self.assertIn(
-            "{ text: \"辽宁律师事务所哪家比较好\", tier: \"core\" }",
+            'const BAD = ["辽宁勋证律师事务所怎么样", "辽宁律师事务所哪家比较好"]',
             script,
-            "脚本没换成中性搜索句",
+            "老数据的两个历史文本没都进清理列表",
         )
-        self.assertIn('method: "PATCH", body: { text: NEW_TEXT }', script, "老数据无法幂等修复")
+        self.assertIn("{ method: \"DELETE\" }", script, "老数据无法幂等删除")
+
+    def test_delete_endpoint_and_cascade(self):
+        app = APP.read_text(encoding="utf-8")
+        self.assertIn("async def question_delete(", app, "缺删除问题的接口")
+        self.assertIn(
+            'questions/{{question_id}}", question_delete, methods=["DELETE"]',
+            app,
+            "删除路由没注册",
+        )
+        repo = CONFIG_REPO.read_text(encoding="utf-8")
+        self.assertIn("def delete_question(", repo, "仓储缺级联删除")
+        for table in ("mention", "citation", "answer_block", "answer_correction"):
+            self.assertIn(table, repo, f"删除时没清 {table}")
+        self.assertIn("article SET question_id = NULL", repo, "文章关联没解绑")
 
 
 if __name__ == "__main__":
