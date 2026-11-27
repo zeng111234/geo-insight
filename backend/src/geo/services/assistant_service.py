@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import uuid
 from datetime import datetime
@@ -65,6 +66,8 @@ def _build_prompt(material: dict) -> str:
         "5. 严格只返回 JSON，格式：",
         '   {"title":"...","body":"...","facts":[{"claim":"...","source_ref":"..."}]}',
         "   body 用换行分段；不要输出 JSON 以外的任何文字、不要用代码围栏。",
+        "   body 必须是纯文本：不要用 # 标题、**加粗**、- 列表等任何 markdown 标记，",
+        "   正文编辑器是纯文本框，markdown 符号会原样显示成乱码般的符号。",
         f"\n品牌：{brand}",
     ]
     if question:
@@ -102,6 +105,36 @@ def _build_prompt(material: dict) -> str:
     return "\n".join(lines)
 
 
+def strip_markdown(text: str) -> str:
+    """把正文里的 markdown 标记转成纯文本，供 textarea 编辑器直接显示。
+
+    用户反馈：AI 草稿正文偶尔带 #/**/- 等 markdown 符号，但内容工作室的正文区是
+    textarea（纯文本），这些符号会原样显示、很难看。prompt 虽要求「不要 markdown」，
+    但模型偶发不听话，所以存储端再兜底清洗一层（生成端 prompt 也同步加强）。
+
+    只去标记、不改语义：保留标题文字、列表项文字、加粗/行内码的内容本身。
+    保守处理，避免误伤正文里正常的中文标点或 URL。
+    """
+    if not text:
+        return text
+    s = text.replace("\r\n", "\n")
+    # 代码围栏行（```lang / ```）连同换行一起去掉，不碰围栏内的文字。
+    s = re.sub(r"^\s*```[^\n]*\n?", "", s, flags=re.MULTILINE)
+    # 加粗/斜体包裹：**x** / __x__ -> x；单个 * 斜体不动（避免误伤乘号/强调边界）。
+    s = re.sub(r"\*\*(.+?)\*\*", r"\1", s)
+    s = re.sub(r"__(.+?)__", r"\1", s)
+    # 行内码：`x` -> x
+    s = re.sub(r"`([^`]+)`", r"\1", s)
+    out = []
+    for line in s.split("\n"):
+        # 标题：# ~ ###### 后跟空格 -> 去井号保留文字
+        line = re.sub(r"^\s{0,3}#{1,6}\s+", "", line)
+        # 无序列表：- / * / + 后跟空格 -> 中文圆点（纯文本下仍是清晰列表）
+        line = re.sub(r"^\s*[-*+]\s+", "• ", line)
+        out.append(line)
+    return "\n".join(out).strip()
+
+
 def _extract_json(text: str) -> dict:
     """从模型文本里取 JSON 对象。容忍外层代码围栏，不许缺字段。"""
     cleaned = text.strip()
@@ -117,7 +150,8 @@ def _extract_json(text: str) -> dict:
     except ValueError as exc:
         raise AssistantError("BAD_DRAFT", f"模型返回的 JSON 解析失败：{exc}") from exc
     title = str(data.get("title") or "").strip()
-    body = str(data.get("body") or "").strip()
+    # 正文是纯文本编辑器展示，模型偶发输出的 markdown 标记在这里兜底清洗。
+    body = strip_markdown(str(data.get("body") or "").strip())
     if not title or not body:
         raise AssistantError("BAD_DRAFT", "模型返回的草稿缺 title 或 body")
     facts = []
