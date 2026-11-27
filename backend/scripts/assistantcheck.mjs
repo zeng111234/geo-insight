@@ -59,6 +59,14 @@ try {
     if (n > 0 || err > 0) { done = true; break; }
   }
   check(done, "助手返回（等待真调完成）", String(done));
+  // 助手头像用 DeepSeek 官方 logo（单一数据源），不是文字「AI 助手」
+  const av = await ev(`(function(){
+    var w=document.querySelector('#asstLog .asst-msg.assistant .who');
+    var svg=w?w.querySelector('.asst-av svg'):null;
+    return {hasSvg:!!svg, official:svg?svg.innerHTML.indexOf('M23.748')>=0:false,
+      text:w?w.textContent.trim():''};
+  })()`);
+  check(av.hasSvg && av.official, "助手气泡用 DeepSeek 官方 logo", JSON.stringify(av).slice(0, 80));
   const answer = await ev(`(function(){var a=document.querySelector('#asstLog .asst-msg.assistant');return a?a.textContent:''})()`);
   check(answer.length > 8 && !/加载中/.test(answer), "回答已渲染", answer.slice(0, 70));
   const meta = await ev(`(function(){var m=document.querySelector('#asstLog .asst-msg.assistant .meta');return m?m.textContent:''})()`);

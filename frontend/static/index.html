@@ -12,7 +12,11 @@
     padding:2px 4px 6px 0; }
   .asst-msg { border:1px solid var(--border); border-radius:10px; padding:9px 11px;
     background:var(--subtle); line-height:1.7; }
-  .asst-msg .who { color:var(--muted); font-size:var(--fs-caption); margin-bottom:3px; }
+  .asst-msg .who { color:var(--muted); font-size:var(--fs-caption); margin-bottom:3px; display:flex; align-items:center; gap:6px; }
+  /* 助手头像：DeepSeek 官方 logo，白底圆框，与模型徽章一致。 */
+  .asst-av { width:18px; height:18px; border-radius:50%; background:#fff; border:1px solid var(--border);
+    display:inline-flex; align-items:center; justify-content:center; overflow:hidden; flex:0 0 18px; }
+  .asst-av svg { width:14px; height:14px; }
   .asst-msg .text { color:var(--text-body); font-size:var(--fs-meta); white-space:pre-wrap; }
   /* markdown 渲染后的结构：标题/列表/粗体/行内码。正文用 renderMd 后是 HTML 块，
      气泡整体仍保留 pre-wrap（用户消息/错误原样换行），块级元素靠 margin 分隔。 */
@@ -172,8 +176,13 @@ function assistantHtml() {
         // 助手回复可能含 markdown（# 标题、**粗**、- 列表），走 renderMd 渲染；
         // 用户自己的输入是纯文本，仍用 esc，不把用户输入当 markdown 解释。
         var body = m.role === "assistant" ? renderMd(m.text) : esc(m.text);
+        // 助手真调 DeepSeek——头像用官方 logo（从单一数据源取，不内联 path）。
+        var who = m.role === "user"
+          ? "你"
+          : '<span class="asst-av">' + (window.UIModelLogos ? window.UIModelLogos.LOGO.deepseek : "") +
+            '</span> AI 助手 · DeepSeek';
         return '<div class="asst-msg ' + m.role + '"><div class="who">' +
-          (m.role === "user" ? "你" : "AI 助手") + '</div><div class="text">' +
+          who + '</div><div class="text">' +
           body + "</div>" + meta + "</div>";
       }).join("")
     : '<div class="empty">还没有对话。试着问「这期提及率怎么样？」</div>';

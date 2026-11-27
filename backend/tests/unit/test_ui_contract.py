@@ -634,6 +634,11 @@ class ServiceLedgerContractTest(unittest.TestCase):
         self.assertIn("真实数据快照", html, "没明示数据来自真实快照")
         self.assertIn("DeepSeek", html, "没明示真调 LLM")
         self.assertIn("扣 3 分", html, "没明示扣分成本")
+        # 助手气泡用 DeepSeek 官方 logo（从单一数据源取，不内联 path）
+        self.assertIn("window.UIModelLogos.LOGO.deepseek", html, "助手气泡没用官方 logo 单一数据源")
+        self.assertIn("asst-av", html, "助手头像容器缺失")
+        self.assertIn("AI 助手 · DeepSeek", html, "助手身份没标明 DeepSeek")
+        self.assertNotIn("M23.748", html, "助手不该内联 logo path，应从 model-logos.js 取")
         billing = (PROJECT_ROOT / "backend" / "src" / "geo" / "services" / "assistant_billing_service.py").read_text(encoding="utf-8")
         self.assertIn("conn.commit()", billing, "计费必须提交，否则流水回滚")
         self.assertIn("REVERSAL", billing, "失败必须冲正")
