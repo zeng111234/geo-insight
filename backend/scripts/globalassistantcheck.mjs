@@ -36,11 +36,11 @@ try {
   await sleep(400);
   check(await ev(`document.getElementById('aiDrawer').classList.contains('show')`), "顶栏助手抽屉打开");
   const notice = await ev(`(function(){var n=document.querySelector('#aiAssistantBody .notice');return n?n.textContent:''})()`);
-  check(/真实数据快照/.test(notice) && /DeepSeek/.test(notice) && /3 分/.test(notice), "抽屉明示真实数据/真调/扣分", notice.slice(0, 60));
+  check(/真实数据快照/.test(notice) && /DeepSeek/.test(notice), "抽屉明示真实数据/真调", notice.slice(0, 60));
+  check(!/扣|积分|余额/.test(notice), "抽屉无计费文案", notice.slice(0, 60));
   check(await ev(`!!document.getElementById('asstTracker')`), "抽屉可选监控对象");
   check(await ev(`document.getElementById('asstTracker').value !== ''`), "默认选中一个监控对象");
-
-  const balBefore = await ev(`(async function(){var d=await(await fetch('/v1/credits')).json();return d.balance})()`);
+  check(await ev(`!document.getElementById('creditBadge') && !document.getElementById('globalCreditBadge')`), "页面无积分徽章");
   await ev(`document.getElementById('asstQuestion').value='当前提及率怎么样？'`);
   await ev(`document.getElementById('asstSend').click()`);
   let done = false;
@@ -58,12 +58,9 @@ try {
   const answer = await ev(`(function(){var a=document.querySelector('#aiAssistantBody .asst-msg.assistant');return a?a.textContent:''})()`);
   check(answer.length > 8 && !/加载中/.test(answer), "回答已渲染", answer.slice(0, 70));
   const meta = await ev(`(function(){var m=document.querySelector('#aiAssistantBody .asst-msg.assistant .meta');return m?m.textContent:''})()`);
-  check(/扣 3 分/.test(meta) && /余额/.test(meta), "显示扣分与余额", meta.slice(0, 60));
-  const balAfter = await ev(`(async function(){var d=await(await fetch('/v1/credits')).json();return d.balance})()`);
-  check(balAfter === balBefore - 3, "积分真扣 3 分", `${balBefore}→${balAfter}`);
-  // 工作室自带 #creditBalance，其余页面用全局徽章——按实际存在的那个检查。
-  const badge = await ev(`(function(){var b=document.getElementById('creditBalance')||document.getElementById('globalCreditBalance');return b?b.textContent:''})()`);
-  check(badge === balAfter + ' 分', "页面余额徽章同步更新", badge);
+  check(/数据区间/.test(meta) && !/扣|余额/.test(meta), "只显示数据区间、不显示扣分余额", meta.slice(0, 60));
+  const creditsStatus = await ev(`(async function(){var r=await fetch('/v1/credits');return r.status})()`);
+  check(creditsStatus === 404, "积分接口已下线（404）", String(creditsStatus));
 
   // 首页已有自己的 #assistantBtn，不能再多一个重复入口/抽屉。
   await nav("/");

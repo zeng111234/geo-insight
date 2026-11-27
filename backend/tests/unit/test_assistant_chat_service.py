@@ -113,6 +113,41 @@ class AssistantChatServiceTest(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_ask_for_tracker_is_free_and_returns_period(self):
+        """编排层：校验对象 → 快照 → 真调，返回数据区间；不扣分、不记流水。"""
+        conn = fixtures.build_minimal_db(Path(self.tmp.name) / "free.db")
+        try:
+            calls = []
+
+            def fake_chat(snap, question):
+                calls.append((snap, question))
+                return {"answer": "提及率见快照", "model_version": "deepseek-chat"}
+
+            result = chat.ask_for_tracker(
+                conn, TENANT, TRACKER, "这期提及率怎么样？", chat_fn=fake_chat
+            )
+            self.assertEqual(result["answer"], "提及率见快照")
+            self.assertIn("from", result["snapshot_period"])
+            self.assertIn("to", result["snapshot_period"])
+            self.assertEqual(calls[0][1], "这期提及率怎么样？")
+            # 计费字段不该再出现（自用系统不搞计费）
+            self.assertNotIn("cost", result)
+            self.assertNotIn("balance", result)
+        finally:
+            conn.close()
+
+    def test_ask_for_tracker_rejects_foreign_tracker(self):
+        conn = fixtures.build_minimal_db(Path(self.tmp.name) / "foreign.db")
+        try:
+            with self.assertRaises(chat.ChatError) as ctx:
+                chat.ask_for_tracker(
+                    conn, TENANT, "not-a-real-tracker", "问题",
+                    chat_fn=lambda snap, q: self.fail("越界对象不该调 LLM"),
+                )
+            self.assertEqual(ctx.exception.code, "NOT_FOUND")
+        finally:
+            conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

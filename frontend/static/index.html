@@ -161,7 +161,7 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawe
 
 // ---- AI 助手：与全站顶栏共用 assistant-ui.js 单一实现 ----
 // 首页复用自己的 #drawer/#drawerBody，tracker 用当前选中的监控对象；
-// 后端真调 DeepSeek、扣分与失败冲正的口径不变，前端不再另写一份。
+// 后端真调 DeepSeek、不搞计费的口径不变，前端不再另写一份。
 var homeAssistant = null;
 $("assistantBtn").addEventListener("click", function () {
   if (!window.GEOAssistantUI) { toast("助手脚本未加载，请刷新页面", "error"); return; }

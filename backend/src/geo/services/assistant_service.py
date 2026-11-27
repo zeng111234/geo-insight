@@ -23,14 +23,13 @@ import sqlite3
 import uuid
 from datetime import datetime
 
-from geo.domain import credits as credits_domain
 from geo.repositories import sqlite_repository as repo
 from geo.collectors import keys
 from geo.collectors.base import CollectorError
 from geo.collectors.failures import raise_for_network, raise_for_status
 from geo.collectors.http import DEFAULT_TIMEOUT, HttpResponse, Transport, post_json
 from geo.collectors.rawlog import save_raw
-from geo.services import article_stage_service, content_service, credit_service
+from geo.services import article_stage_service, content_service
 
 ENDPOINT = "https://api.deepseek.com/anthropic/v1/messages"
 DEFAULT_MODEL = "deepseek-chat"  # 写作不用 flash 联网版；纯生成用 chat
@@ -361,12 +360,10 @@ def generate_draft(
     reference: str = "",
     api_key: str | None = None,
     transport: Transport | None = None,
-    actor_label: str = "assistant",
 ) -> dict:
-    """收集素材 → 真调 LLM → 草稿/事实/阶段/积分一次落库。
+    """收集素材 → 真调 LLM → 草稿/事实/阶段一次落库。
 
-    调用失败抛 AssistantError，调用方回滚事务，不留「有账无稿」或「有稿无阶段」
-    的中间态。积分用 ref_type/ref_id 幂等，重复生成同一篇不会重复扣。
+    调用失败抛 AssistantError，调用方回滚事务，不留「有稿无阶段」的中间态。
     """
     material = collect_material(conn, tracker_id, tenant_id, question_id=question_id, reference=reference)
     generated = generate(material, api_key=api_key, transport=transport)
@@ -390,22 +387,9 @@ def generate_draft(
                VALUES (?, ?, ?, 'pending', ?, ?)""",
             (str(uuid.uuid4()), article["id"], fact["claim"], fact["source_ref"], pos),
         )
-    # 决策 009：一次生成记一条流水。ref 幂等，重试不会重复扣。
-    # 用 record(SPEND) 而非 spend()：试点对象余额为 0，人工还没发额度；
-    # spend() 会因余额不足拒绝，让 AI 写作根本跑不了。这里允许负余额表示
-    # 「已消费但未预充额度」——账仍是真的（余额=流水求和），不造假数字。
-    credit_service.record(
-        conn,
-        tenant_id=tenant_id,
-        direction=credits_domain.SPEND,
-        amount=5,
-        reason="AI 生成草稿（待人工审核；试点未预充额度）",
-        ref_type="ai_draft",
-        ref_id=article["id"],
-        actor_label=actor_label,
-    )
-    # 必须提交：create_article 内部已 commit 过一次，fact/ledger 是新事务。
-    # 这里不 commit，连接一关就回滚——草稿留了、事实与账本全丢（真踩过）。
+    # 自用系统不搞计费：生成草稿不扣分、不记流水。
+    # 必须提交：create_article 内部已 commit 过一次，fact 是新事务。
+    # 这里不 commit，连接一关就回滚——草稿留了、事实全丢（真踩过）。
     conn.commit()
     return {
         **article,

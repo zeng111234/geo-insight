@@ -3,7 +3,7 @@
  *
  * 边界（与后端 assistant_chat_service 一致）：
  * - 只展示后端基于系统真实数据快照返回的回答，前端不臆造、不本地编答案；
- * - 每次提问明码扣 3 分，失败显式标红并说明原因（后端失败会冲正）；
+ * - 自用系统不搞计费：提问不扣分、不显示余额，失败显式标红说明原因；
  * - 头像只从 model-logos.js 单一数据源取 DeepSeek 官方 logo，不内联路径；
  * - 写请求带 CSRF 双提交 token，与 app.js 口径一致（没引入 app.js 的页面也能用）。
  *
@@ -16,9 +16,8 @@
   var API = location.protocol === "file:"
     ? "http://127.0.0.1:8123/v1"
     : "/v1";
-  var COST = 3;
-  var PROMPT = "回答基于当前监控对象的真实数据快照，由 DeepSeek 实时生成；" +
-    "每次提问扣 3 分（余额 = 积分流水求和，可点右上积分徽章查看）。数据不足时助手会直说，不会编造。";
+  var PROMPT = "回答基于当前监控对象的真实数据快照，由 DeepSeek 实时生成。" +
+    "数据不足时助手会直说，不会编造。";
 
   function esc(v) {
     return String(v === null || v === undefined ? "" : v)
@@ -122,7 +121,7 @@
         '<textarea id="asstQuestion" rows="3" placeholder="例：这期提及率怎么样？哪些问题没被提到？"></textarea>' +
         '<div class="row" style="margin-top:6px">' +
         '<button class="primary" id="asstSend"' + (busy ? " disabled" : "") + ">" +
-        (busy ? "回答中…" : "发送（扣 3 分）") + "</button>" +
+        (busy ? "回答中…" : "发送") + "</button>" +
         '<span class="muted" id="asstState" style="font-size:var(--fs-caption)"></span>' +
         "</div></div>";
       var log = container.querySelector("#asstLog");
@@ -161,13 +160,10 @@
         });
         messages.push({
           role: "assistant", text: data.answer,
-          meta: "扣 " + data.cost + " 分 · 余额 " + data.balance + " 分" +
-            (data.snapshot_period
-              ? " · 数据区间 " + data.snapshot_period.from + "～" + data.snapshot_period.to
-              : "")
+          meta: data.snapshot_period
+            ? "数据区间 " + data.snapshot_period.from + "～" + data.snapshot_period.to
+            : ""
         });
-        // 顶栏余额徽章监听此事件刷新，不重复读账本逻辑。
-        document.dispatchEvent(new CustomEvent("geo:credits-changed", { detail: { balance: data.balance } }));
       } catch (e) {
         messages.push({ role: "error", text: e.message || "请求失败" });
       } finally {
@@ -183,5 +179,5 @@
     };
   }
 
-  window.GEOAssistantUI = { create: create, COST: COST };
+  window.GEOAssistantUI = { create: create };
 })();

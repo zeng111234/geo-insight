@@ -20,7 +20,7 @@ sys.path.insert(0, str(BACKEND / "src"))
 os.chdir(BACKEND)
 
 from geo.repositories import sqlite_repository as repo  # noqa: E402
-from geo.services import assistant_service, credit_service  # noqa: E402
+from geo.services import assistant_service  # noqa: E402
 from geo.settings import settings  # noqa: E402
 
 DEFAULT_TRACKER = "d3aae9ce-cb61-468a-9ab2-51d2f4d28bf1"  # 惠策 · GEO服务
@@ -69,7 +69,6 @@ def main(argv: list[str] | None = None) -> int:
                 "SELECT stage, status FROM article_stage WHERE article_id = ? ORDER BY stage",
                 (result["id"],),
             ).fetchall()
-            balance = credit_service.balance(conn, settings.default_tenant_id)
             print("\n=== 真调结果 ===")
             print(f"标题：{result['title']}")
             print(f"正文：{result['body'][:200]}{'…' if len(result['body']) > 200 else ''}")
@@ -79,9 +78,9 @@ def main(argv: list[str] | None = None) -> int:
             for f in facts:
                 print(f"  - {f['claim'][:60]}  ← {f['source_ref'] or '无来源'}")
             print(f"六阶段：{len(stages)} 个，状态={sorted(set(s['status'] for s in stages))}")
-            print(f"文章数：{before} → {after}  积分余额：{balance}")
+            print(f"文章数：{before} → {after}")
             print(f"数据来源标记：{result['source']}")
-            ok = (after == before + 1 and len(stages) == 6 and balance <= -5
+            ok = (after == before + 1 and len(stages) == 6
                   and bool(result["raw_uri"]) and bool(result["title"]) and bool(result["body"]))
             print("\n" + ("[OK] 真调+落库全对" if ok else "[x] 有项没对上"))
             return 0 if ok else 1

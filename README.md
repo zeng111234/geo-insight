@@ -550,10 +550,10 @@ node scripts/interactioncheck.mjs                             # 46 条 CDP 真�
 node scripts/imagecheck.mjs                                   # 8 条 CDP 真点：文章配图 选图→上传→预览取真 PNG 字节→删除→无 JS 异常（自包含测试图，需 Chrome/Edge）
 node scripts/p3check.mjs                                      # 8 条 CDP 真点：模型×端筛选（选端→URL带client→API/竞品tab请求带client→刷新保持→清除还原，需 Chrome/Edge）
 node scripts/p7check.mjs                                      # 5 条 CDP 真点：19 个监控对象（左栏数→搜索可筛→切空对象显示诚实空态→无 JS 异常）
-node scripts/p5check.mjs                                      # 9 条 CDP 真点：A3 壳（徽章余额=API真账本→AI助手开抽屉明写未接入→无假生成→打印页无按钮）
+node scripts/p5check.mjs                                      # CDP 真点：顶栏 AI 助手真接 + 积分接口/徽章已下线 + 打印页无按钮
 node scripts/aigenbuttoncheck.mjs                             # 5 条 CDP 真点：工作室 AI 生成按钮（真调LLM→草稿落库载入编辑器）；需 key，会真花一次调用
 node scripts/authflowcheck.mjs                                # 5 条 CDP 真点：真实用户路径（登录→工作室→AI生成→草稿落库）；默认开鉴权，会真花一次调用
-node scripts/aifactcheck.mjs                                  # 7 条 CDP 真点：AI草稿事实+积分流水真落库（守住 commit 修复，去掉commit→6条红）；会真花一次调用
+node scripts/aifactcheck.mjs                                  # CDP 真点：AI草稿事实真落库 + 积分接口下线/无徽章；会真花一次调用
 node scripts/ledgercheck.mjs                                  # 10 条 CDP 真点：服务台账+表一/二/三保存后刷新仍在（settings深合并、不丢官网）
 node scripts/ledgersitecheck.mjs                              # 4 条 CDP 真点：台账电话/官网/简介 → 公开信源落地页读出（SOP第一步→第三步闭环）
 node scripts/ledgerassetcheck.mjs                             # 9 条 CDP 真点：台账照片字段显示真实归档进度，上传后刷新同步（第一步台账↔资料归档闭环）
@@ -667,22 +667,14 @@ docs/decisions/                  # 002 不用 Docker、003 不复刻、004 静�
   可调）。注意 `GEO_AUTH_REQUIRED=0` 时鉴权与 CSRF 一并跳过（自动化检查专用）
 - **AI 成稿**：按决策 003 取消、决策 009 恢复。**2026-11-27 已真接**：工作室新建面板的
   「✦ AI 生成草稿」真调 DeepSeek LLM（`POST /v1/trackers/{id}/articles/generate`），素材来自
-  该题的引用与竞品答案（可再粘贴补充素材），生成后落 article_fact/六阶段/积分流水，
+  该题的引用与竞品答案（可再粘贴补充素材），生成后落 article_fact 与六阶段，
   **必须人工核对事实再发布**。无 key 显式报 503「没有配置 LLM key」，LLM 失败报真原因，
   绝不生成假草稿。key 用现有 DeepSeek（`keys.local.json` / `GEO_DEEPSEEK_API_KEY`），不需新批。
-  AI 助手面板（全局抽屉）仍明写未接入——那是另一条线，不要和真写作按钮混淆。
-  积分账本本身已落地，见下。
+  AI 助手（首页按钮 / 全站顶栏抽屉）也已真接，同样基于真实数据快照回答。
 
-### 积分账本（决策 009：账本是真的，定价是假的）
+### 计费已移除（自用系统）
 
-`credit_ledger` 已落库：**余额 = 流水求和**，不另存"当前余额"字段；金额是整数分，不用浮点。
-同一 `(ref_type, ref_id)` 只能记一笔，网络重试不会重复扣；冲正记反向流水，不删原记录。
-
-```bash
-python backend/scripts/credits.py --grant 10000 --reason "试点初始额度"
-python backend/scripts/credits.py --balance
-python backend/scripts/credits.py --list
-```
-
-**这个账本不用于收费**：额度由脚本人工发放，没有支付入口，界面上的数字只是演示"每次调用有成本"。
-不要把它当计费系统接支付——决策 009 明确"账本真、定价假"。
+**2026-11-27 拍板：这是自己的系统，不搞计费。** 积分徽章、积分流水抽屉、每次调用扣分文案
+与 `/v1/credits` 接口、`credit_service` / `assistant_billing_service` / `scripts/credits.py`
+一并移除；AI 助手与 AI 写稿照常真调 DeepSeek，只是不再扣分、不记流水。
+历史库里的 `credit_ledger` 表保留（不动迁移链），但系统不再读写它——看到旧数据不必清理。

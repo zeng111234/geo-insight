@@ -8,7 +8,7 @@
 诚实边界（贯穿全项目）：
 - 回答只依据 snapshot 里的真实数据；数据不足就直说，不编造结论。
 - 快照来自 metric_service / assistant_service.collect_material，不另写 SQL、不臆造。
-- 每次提问由调用方扣积分并记流水；LLM 失败由调用方冲正，不白扣钱。
+- 自用系统不搞计费：提问不扣分、不记流水，失败显式报错即可。
 """
 
 from __future__ import annotations
@@ -94,7 +94,7 @@ def ask(
     timeout: float | None = None,
     transport: Transport | None = None,
 ) -> dict:
-    """真调一次 LLM 回答问题。失败抛 ChatError，由调用方冲正积分。"""
+    """真调一次 LLM 回答问题。失败抛 ChatError，由调用方显式报错。"""
     key = api_key or keys.get_key("deepseek")
     if not key:
         raise ChatError("NOT_CONFIGURED", "没有 DeepSeek key，AI 助手不可用")
@@ -144,3 +144,29 @@ def ask(
         "raw_save_error": save_error,
         "latency_ms": response.elapsed_ms if isinstance(response, HttpResponse) else None,
     }
+
+
+def ask_for_tracker(
+    conn,
+    tenant_id: str,
+    tracker_id: str,
+    question: str,
+    *,
+    chat_fn=None,
+) -> dict:
+    """校验监控对象 → 收集真实快照 → 真调 LLM，返回回答与数据区间。
+
+    自用系统不搞计费：这里不做扣分/冲正/余额，失败显式抛 ChatError。
+    chat_fn 可注入，测试不用联网。
+    """
+    from geo.repositories import sqlite_repository as repo
+
+    if not repo.get_tracker(conn, tracker_id, tenant_id):
+        raise ChatError("NOT_FOUND", "监控对象不存在")
+    if not available():
+        raise ChatError("NOT_CONFIGURED", "没有配置 LLM key，AI 助手不可用")
+
+    snap = snapshot(conn, tracker_id, tenant_id)
+    call = chat_fn or ask
+    result = call(snap, question)
+    return {**result, "snapshot_period": snap.get("period")}

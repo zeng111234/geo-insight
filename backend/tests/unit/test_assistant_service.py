@@ -2,7 +2,7 @@
 
 守四件事：
 1. 素材从库里真实 citation/关键词来，不臆造；
-2. 一次生成落草稿+带来源的事实条目+六阶段+一条积分流水；
+2. 一次生成落草稿+带来源的事实条目+六阶段；
 3. LLM 失败显式抛错并回滚，不留半截草稿/账；
 4. 同一篇重复记账幂等（ref_type/ref_id）。
 """
@@ -15,7 +15,6 @@ from pathlib import Path
 from tests import fixtures
 from geo.collectors.http import HttpResponse
 from geo.services import assistant_service
-from geo.services import credit_service
 
 TENANT = fixtures.TENANT
 TRACKER = "a0000000-0000-0000-0000-000000000001"
@@ -106,14 +105,14 @@ class AssistantServiceTest(unittest.TestCase):
         self.assertIn("GEO服务方向", prompt_sent)
         self.assertIn("source_ref 写「客户档案」", prompt_sent)
 
-    def test_generate_draft_lands_article_facts_stages_and_credit(self):
+    def test_generate_draft_lands_article_facts_and_stages(self):
         transport = FakeTransport(writer_body(GOOD_TEXT))
         article = assistant_service.generate_draft(
             self.conn, TRACKER, TENANT, reference="客户提供参考：看案例",
             api_key="sk-test-placeholder", transport=transport,
         )
         # 注意：这里故意不 commit——service 必须自己提交。
-        # 曾经测试里手动 commit 掩盖了"草稿留了、事实和账本回滚"的生产 bug。
+        # 曾经测试里手动 commit 掩盖了"草稿留了、事实回滚"的生产 bug。
         # 用新连接回读，模拟 API 关闭连接后另一个请求的视角。
         import sqlite3
         fresh = sqlite3.connect(str(self.db_path))
@@ -133,8 +132,6 @@ class AssistantServiceTest(unittest.TestCase):
                 "SELECT COUNT(*) FROM article_stage WHERE article_id = ?", (article["id"],)
             ).fetchone()[0]
             self.assertEqual(stages, 6)
-            # 积分：一次生成记一条 -5，ref 幂等
-            self.assertEqual(credit_service.balance(fresh, TENANT), -5)
         finally:
             fresh.close()
         self.assertEqual(len(transport.calls), 1)
@@ -150,7 +147,6 @@ class AssistantServiceTest(unittest.TestCase):
             )
         self.conn.rollback()
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM article").fetchone()[0], 0)
-        self.assertEqual(credit_service.balance(self.conn, TENANT), 0)
 
     def test_bad_json_explicit_error(self):
         transport = FakeTransport(writer_body("好的，这是您的文章： blah"))

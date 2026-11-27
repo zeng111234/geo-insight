@@ -495,8 +495,25 @@ class AssistantDrawerHonestyContractTest(unittest.TestCase):
         self.assertIn("X-CSRF-Token", ui, "写请求缺 CSRF")
         self.assertIn("真实数据快照", ui)
         self.assertIn("DeepSeek", ui)
-        self.assertIn("扣 3 分", ui, "没明码标价")
+        # 只查用户可见的文案构造，不查注释里「不显示余额」这类说明文字。
+        self.assertNotIn("发送（扣 3 分）", ui, "发送按钮还带扣分文案")
+        self.assertNotIn('"扣 " + data.cost', ui, "气泡 meta 还在拼扣分")
+        self.assertNotIn("data.balance", ui, "气泡 meta 还在读余额")
         self.assertIn("UIModelLogos.LOGO.deepseek", ui, "头像没走官方 logo 单一数据源")
+
+    def test_no_credit_ui_anywhere(self):
+        """自用系统不搞计费：全局徽章、积分流水、余额监听都不许回来。
+
+        查功能符号（DOM id / 接口 / 事件名 / 用户可见文案），不查注释里的说明。
+        """
+        js = (PROJECT_ROOT / "frontend" / "static" / "global-bar.js").read_text(encoding="utf-8")
+        studio = (PROJECT_ROOT / "frontend" / "static" / "studio.html").read_text(encoding="utf-8")
+        for label, src in (("global-bar.js", js), ("studio.html", studio)):
+            for symbol in ("creditBadge", "creditDialog", "globalCreditBalance",
+                           "/credits", "loadCredits", "fmtCredit"):
+                self.assertNotIn(symbol, src, f"{label} 计费符号 {symbol} 回退了")
+        self.assertNotIn("geo:credits-changed", js, "余额刷新监听该一并删除")
+        self.assertNotIn(">积分 <", studio, "工作室徽章文案回退了")
 
     def test_nav_injects_shared_scripts_before_global_bar(self):
         nav = (PROJECT_ROOT / "backend" / "src" / "geo" / "api" / "nav.py").read_text(encoding="utf-8")
@@ -642,7 +659,7 @@ class ServiceLedgerContractTest(unittest.TestCase):
         self.assertIn('$("importText").value', html, "没填进现有导入框")
 
     def test_ai_assistant_entry_contract(self):
-        """E4 助手：工作台有入口，交互与诚实文案在共享 UI，失败冲正在 service 层。"""
+        """E4 助手：工作台有入口，交互与诚实文案在共享 UI；自用系统不搞计费。"""
         html = (PROJECT_ROOT / "frontend" / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn('id="assistantBtn"', html, "工作台缺助手入口")
         self.assertIn("GEOAssistantUI.create", html, "首页没接共享助手实现")
@@ -650,16 +667,17 @@ class ServiceLedgerContractTest(unittest.TestCase):
         self.assertIn('"/assistant/ask"', ui, "助手没调真实接口")
         self.assertIn("真实数据快照", ui, "没明示数据来自真实快照")
         self.assertIn("DeepSeek", ui, "没明示真调 LLM")
-        self.assertIn("扣 3 分", ui, "没明示扣分成本")
+        self.assertNotIn("扣 3 分", ui, "自用系统不该有扣分文案")
         # 助手气泡用 DeepSeek 官方 logo（从单一数据源取，不内联 path）
         self.assertIn("UIModelLogos.LOGO.deepseek", ui, "助手气泡没用官方 logo 单一数据源")
         self.assertIn("asst-av", ui, "助手头像容器缺失")
         self.assertIn("AI 助手 · DeepSeek", ui, "助手身份没标明 DeepSeek")
         self.assertNotIn("M23.748", ui, "助手不该内联 logo path，应从 model-logos.js 取")
-        billing = (PROJECT_ROOT / "backend" / "src" / "geo" / "services" / "assistant_billing_service.py").read_text(encoding="utf-8")
-        self.assertIn("conn.commit()", billing, "计费必须提交，否则流水回滚")
-        self.assertIn("REVERSAL", billing, "失败必须冲正")
-        self.assertIn("credits_domain.SPEND", billing, "试点未预充要用 record(SPEND)，不能用 spend() 挡住")
+        chat = (PROJECT_ROOT / "backend" / "src" / "geo" / "services" / "assistant_chat_service.py").read_text(encoding="utf-8")
+        self.assertIn("def ask_for_tracker", chat, "问答编排没留在 chat service")
+        self.assertNotIn("credit", chat.lower(), "chat service 不该再碰计费")
+        billing_file = PROJECT_ROOT / "backend" / "src" / "geo" / "services" / "assistant_billing_service.py"
+        self.assertFalse(billing_file.exists(), "计费 service 没删干净")
 
     def test_demo_reset_is_safe_and_reversible(self):
         """演示资料回滚：只清演示对象、深合并传 null 覆盖、只删 demo_ 资产、保留其它键。"""

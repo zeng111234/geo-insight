@@ -139,7 +139,7 @@ const EXTRA = {
   ],
   "/studio": [
     ["文章栏搜索框", /id="articleSearch"[\s\S]{0,200}article-chips/],
-    ["积分徽章", /id="creditBadge"[\s\S]{0,120}id="creditBalance"/],
+    ["无积分徽章（自用系统不搞计费）", /^(?![\s\S]*id="creditBadge")[\s\S]*$/],
     ["六阶段步骤条", /class="stage-step[\s\S]{0,900}data-stage="publish"/],
     ["阶段状态已落库", /stage-step (current|done)/],
     ["新建文章入口", /id="newArticle"/],

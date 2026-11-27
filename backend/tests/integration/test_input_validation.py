@@ -91,10 +91,6 @@ class InputValidationTest(unittest.TestCase):
                 resp = self.client.get(f"{BASE}/answers", params={field: "abc"})
                 self.assert_validation_error(resp)
 
-    def test_bad_credits_limit_returns_validation_error(self):
-        resp = self.client.get("/v1/credits", params={"limit": "NaN"})
-        self.assert_validation_error(resp)
-
     # --- 3. 非法枚举 ---
     def test_bad_citation_scope_returns_validation_error(self):
         resp = self.client.get(f"{BASE}/answers", params={"citationScope": "everything"})

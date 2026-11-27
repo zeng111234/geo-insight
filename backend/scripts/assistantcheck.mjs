@@ -1,5 +1,5 @@
 // AI 助手 E2E（roadmap E4 收口）：真浏览器打开助手→提问→真调 LLM→回答+扣分显示。
-// 诚实边界：只基于系统真实数据快照；按钮明示扣 3 分；失败显式报错。
+// 诚实边界：只基于系统真实数据快照；自用系统不搞计费；失败显式报错。
 // 注意：本脚本会真调一次 DeepSeek（花钱），验证意图层必需。
 // 用法：先 python backend/run.py（默认鉴权），再 node backend/scripts/assistantcheck.mjs
 // 换端口：GEO_BASE=http://127.0.0.1:8153 node backend/scripts/assistantcheck.mjs
@@ -42,10 +42,9 @@ try {
   const drawerOpen = await ev(`document.getElementById('drawer').classList.contains('show')`);
   check(drawerOpen, "助手抽屉打开", String(drawerOpen));
   const notice = await ev(`document.querySelector('#drawerBody .notice').textContent`);
-  check(/真实数据快照/.test(notice) && /DeepSeek/.test(notice) && /3 分/.test(notice),
-    "抽屉明示真实数据/真调/扣分", notice.slice(0, 60));
-
-  const balBefore = await ev(`(async function(){var d=await(await fetch('/v1/credits')).json();return d.balance})()`);
+  check(/真实数据快照/.test(notice) && /DeepSeek/.test(notice),
+    "抽屉明示真实数据/真调", notice.slice(0, 60));
+  check(!/扣|积分|余额/.test(notice), "抽屉无计费文案", notice.slice(0, 60));
 
   // 真调一次
   await ev(`document.getElementById('asstQuestion').value='这期提及率怎么样？'`);
@@ -70,14 +69,11 @@ try {
   const answer = await ev(`(function(){var a=document.querySelector('#asstLog .asst-msg.assistant');return a?a.textContent:''})()`);
   check(answer.length > 8 && !/加载中/.test(answer), "回答已渲染", answer.slice(0, 70));
   const meta = await ev(`(function(){var m=document.querySelector('#asstLog .asst-msg.assistant .meta');return m?m.textContent:''})()`);
-  check(/扣 3 分/.test(meta) && /余额/.test(meta), "显示扣分与余额", meta.slice(0, 60));
+  check(/数据区间/.test(meta) && !/扣|余额/.test(meta), "只显示数据区间、不显示扣分余额", meta.slice(0, 60));
 
-  const balAfter = await ev(`(async function(){var d=await(await fetch('/v1/credits')).json();return d.balance})()`);
-  check(balAfter === balBefore - 3, "积分真扣 3 分（账本落库）", `${balBefore}→${balAfter}`);
-
-  // 回读流水，确认 ref_type=assistant 留痕
-  const entry = await ev(`(async function(){var d=await(await fetch('/v1/credits')).json();return (d.entries||[]).find(function(e){return e.ref_type==='assistant'})||null})()`);
-  check(entry && entry.amount === 3, "积分流水留痕 assistant", JSON.stringify(entry).slice(0, 80));
+  // 计费接口已移除：调用应 404，不再是扣分账本
+  const creditsStatus = await ev(`(async function(){var r=await fetch('/v1/credits');return r.status})()`);
+  check(creditsStatus === 404, "积分接口已下线（404）", String(creditsStatus));
   check(errors.length === 0, "全程无 JS 异常", errors.join("; ").slice(0, 100));
 
   const failed = results.filter((x) => !x).length;

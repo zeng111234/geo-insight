@@ -1,4 +1,4 @@
-// AI 生成草稿的「事实 + 积分流水」落库 E2E。
+// AI 生成草稿的「事实 + 六阶段」落库 E2E（自用系统不搞计费）。
 // 后端 6b0bdd0 修了真 bug：create_article 内部 commit 过一次，fact/ledger 是新事务，
 // 不 commit 连接一关就回滚——草稿留了、事实与账本全丢。此前 UI E2E 只验文章数，
 // 是盲区。这里补上：真点按钮生成 → 验 facts 非空 + 流水 ref 指向新文章。
@@ -40,9 +40,6 @@ try {
   await sleep(1000);
   await ev(`(function(){var s=document.getElementById('newQuestion');if(s.options.length>1){s.selectedIndex=1}return true})()`);
 
-  // 生成前流水里 ai_draft 条数
-  const beforeLedger = await ev(`(async function(){var d=await (await fetch('/v1/credits')).json();return (d.entries||[]).filter(function(e){return e.ref_type==='ai_draft'}).length})()`);
-
   await ev(`document.getElementById('aiGenerate').click()`);
 
   // 等生成完成：找最新一篇 ai_draft 模板文章
@@ -65,17 +62,13 @@ try {
   check(facts.length > 0, "事实条目真落库", String(facts.length));
   check(facts.some((f) => f.verdict === "pending"), "事实默认待核实", JSON.stringify(facts[0] || {}).slice(0, 80));
 
-  // 积分流水落库：/credits 里有 ref_type=ai_draft & ref_id=新文章 id 的 SPEND
-  const ledger = await ev(`(async function(){var d=await (await fetch('/v1/credits')).json();return (d.entries||[]).filter(function(e){return e.ref_type==='ai_draft'&&e.ref_id==='${newArticle.id}'})})()`);
-  check(ledger.length === 1, "积分流水真落库", String(ledger.length));
-  check(ledger.length === 1 && ledger[0].direction === "spend", "流水方向是 SPEND", JSON.stringify(ledger[0] || {}).slice(0, 80));
-  check(ledger.length === 1 && ledger[0].amount === 5, "流水金额 5 分", String(ledger[0]?.amount));
-
-  const afterLedger = await ev(`(async function(){var d=await (await fetch('/v1/credits')).json();return (d.entries||[]).filter(function(e){return e.ref_type==='ai_draft'}).length})()`);
-  check(afterLedger === beforeLedger + 1, "ai_draft 流水总数+1", `${beforeLedger}→${afterLedger}`);
+  // 自用系统不搞计费：credits 接口已下线，生成草稿不该再产生流水
+  const creditsStatus = await ev(`(async function(){var r=await fetch('/v1/credits');return r.status})()`);
+  check(creditsStatus === 404, "积分接口已下线（404）", String(creditsStatus));
+  check(await ev(`!document.getElementById('creditBadge')`), "工作室无积分徽章");
 
   const failed = results.filter((x) => !x).length;
-  console.log(failed === 0 ? "\nALL AI FACT/LEDGER CHECKS PASSED" : `\n${failed} FAILED`);
+  console.log(failed === 0 ? "\nALL AI FACT CHECKS PASSED" : `\n${failed} FAILED`);
   process.exitCode = failed === 0 ? 0 : 1;
 } catch (e) { console.error("ERROR", e.message); process.exitCode = 1; }
 finally { try { ws?.close(); } catch {} chrome.kill(); }

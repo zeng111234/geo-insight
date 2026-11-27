@@ -44,7 +44,6 @@ from geo.services import (
     auth_service,
     config_service,
     correction_service,
-    credit_service,
     content_service,
     fact_service,
     mention_service,
@@ -1013,7 +1012,7 @@ async def create_article(request: Request):
 async def generate_ai_draft(request: Request):
     """AI 写作：用已有素材真调 LLM 生成草稿，人工审核后才可用。
 
-    失败显式报错（不静默返回假文章）；一次生成记一条积分流水、落六阶段。
+    失败显式报错（不静默返回假文章）；一次生成落草稿/事实/六阶段。
     """
     from geo.services import assistant_service
     payload = await _json_body(request)
@@ -1032,7 +1031,6 @@ async def generate_ai_draft(request: Request):
                 conn, tracker_id, tenant_id,
                 question_id=payload.get("question_id") or None,
                 reference=str(payload.get("reference") or "")[:2000],
-                actor_label=_actor_id(request) or "assistant",
             )
         except assistant_service.AssistantError as exc:
             status = 404 if exc.code == "NOT_FOUND" else (503 if exc.code.startswith("NOT_") else 502)
@@ -1875,34 +1873,11 @@ async def methodology(request: Request):
     return JSONResponse(methodology_module.methodology())
 
 
-async def credits_overview(request: Request):
-    """积分余额与流水。余额只从流水求和，不在别处缓存（决策 009）。"""
-    conn = db.connect()
-    try:
-        tenant_id = _tenant(request)
-        try:
-            limit = min(200, max(1, int(request.query_params.get("limit", 50))))
-        except ValueError:
-            return _error(request, "VALIDATION_ERROR", "limit must be an integer")
-        return JSONResponse(
-            {
-                "balance": credit_service.balance(conn, tenant_id),
-                "entries": credit_service.entries(conn, tenant_id, limit),
-                "unit": "分",
-                "note": "人工发放的账本，不对外收费；余额 = 全部流水求和",
-            }
-        )
-    finally:
-        conn.close()
-
-
 async def assistant_ask(request: Request):
-    """AI 助手：基于系统真实数据快照回答问题，真调 LLM 并记积分流水。
+    """AI 助手：基于系统真实数据快照回答问题，真调 LLM。
 
-    计费闭环（扣费/冲正）在 assistant_billing_service，API 只做参数校验。
-    快照只来自库里真实数据，回答不臆造。
+    自用系统不搞计费：不扣分、不记流水；快照只来自库里真实数据，回答不臆造。
     """
-    from geo.services import assistant_billing_service as billing
     from geo.services import assistant_chat_service as chat
 
     payload = await _json_body(request)
@@ -1920,12 +1895,9 @@ async def assistant_ask(request: Request):
 
     conn = db.connect()
     try:
-        result = billing.ask_with_billing(
-            conn, _tenant(request), tracker_id, question,
-            actor_label=_actor_id(request) or "assistant",
-        )
+        result = chat.ask_for_tracker(conn, _tenant(request), tracker_id, question)
         return JSONResponse(result)
-    except billing.BillingError as exc:
+    except chat.ChatError as exc:
         status = 404 if exc.code == "NOT_FOUND" else (
             503 if exc.code.startswith("NOT_") else 502
         )
@@ -2317,7 +2289,6 @@ def create_app() -> Starlette:
         Route("/health", health),
         Route(f"{settings.api_prefix}/meta/methodology", methodology),
         Route(f"{settings.api_prefix}/meta/channels", meta_channels),
-        Route(f"{settings.api_prefix}/credits", credits_overview),
         Route(f"{settings.api_prefix}/assistant/ask", assistant_ask, methods=["POST"]),
         Route(
             f"{settings.api_prefix}/trackers/{{tracker_id}}/metrics/channels",

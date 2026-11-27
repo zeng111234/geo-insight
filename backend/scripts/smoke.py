@@ -428,18 +428,15 @@ def main() -> None:
         # ---- 002 内容工作室 ----
         status, ctype, html = get_html("/studio")
         check("studio page served", status == 200 and "内容工作室" in html, {"status": status})
-        # 决策 003 曾要求页面不得出现积分/AI 成稿；决策 009 覆盖 003，
-        # 明确要求把积分账本做真（账本是真的，定价是假的）。按决策 009 文档
-        # 第 33 行的要求，这里显式改成正向断言，不悄悄删掉旧断言。
-        # 2026-11-26 拍板 A3：全局放积分徽章 + AI 助手按钮，但明写「需 key，未接入」。
-        # 因此「AI 助手」从负向词移出，改为正向契约——不是放宽检查，是加严：
-        # 入口必须在、必须诚实标注未接入、余额必须来自真账本、不得偷带生成动作。
-        check("studio shows real credit ledger", "creditBalance" in html
-              and "账本是真的" in html, "missing credit ledger badge")
-        # 2026-11-27：AI 生成草稿后端已真接（ffedaa5，真调 LLM+账本+人工审核），
-        # 前端按钮也是真的了——从负向词移到正向契约：入口必须在、必须显式标人工核对。
-        # 不是放宽：旧负向断言只查「没有假按钮」，新断言还要查「真按钮+诚实标注」。
-        check("studio has no fake price", "5 积分" not in html, {"found": "5 积分"})
+        # 2026-11-27：自用系统不搞计费——积分徽章/账本/扣分文案全下线。
+        # 这是正向契约：确认积分 UI 真的不在，不是悄悄删掉旧断言。
+        check("studio has no credit UI", "creditBalance" not in html
+              and "creditBadge" not in html and "积分" not in html,
+              "credit UI still present")
+        # AI 生成草稿后端真接（真调 LLM + 人工审核），入口必须在、必须显式标人工核对。
+        check("studio has real AI generate button", "AI 生成草稿" in html
+              and 'articles/generate' in html and "人工核对" in html,
+              "missing honest AI generate button")
         check("studio has real AI generate button", "AI 生成草稿" in html
               and 'articles/generate' in html and "人工核对" in html,
               "missing honest AI generate button")
@@ -458,22 +455,25 @@ def main() -> None:
             check(f"A3 global bar excluded [{page}]", code == 200 and hook not in page_html,
                   {"status": code, "hook": hook in page_html})
 
-        # JS 源文本：必须明写未接入、只从 /credits 读；不得有假生成/写操作。
+        # 顶栏 JS：助手入口真挂共享实现，计费相关一律不许回退。
         code, _, js = get_html(hook)
-        check("A3 JS served", code == 200 and "global-bar.js" in hook, {"status": code})
-        for required in ("AI 助手", "需 key", "未接入", "/credits"):
-            check(f"A3 JS honest [{required}]", required in js, {"missing": required})
-        for forbidden in ("生成草稿", "立即分析", "开始分析", "/v1/assistant/",
-                          "method=\"post\"", "type=\"submit\""):
-            check(f"A3 JS no fake action [{forbidden}]", forbidden not in js, {"found": forbidden})
+        check("global bar JS served", code == 200 and "global-bar.js" in hook, {"status": code})
+        for required in ("AI 助手", "GEOAssistantUI.create"):
+            check(f"global bar honest [{required}]", required in js, {"missing": required})
+        # 查功能符号/用户可见文案，不查注释里的「积分已移除」说明。
+        for forbidden in ("/credits", "creditBadge", "globalCreditBalance",
+                          "geo:credits-changed", "需 key，未接入", '>积分 <'):
+            check(f"global bar no credit/stub [{forbidden}]", forbidden not in js, {"found": forbidden})
 
-        # 余额真值：活 API 与账本求和一致，JS 里没有写死余额数字。
-        credit_status, credit = get("/v1/credits")
-        check("A3 credits from real ledger",
-              credit_status == 200
-              and credit.get("unit") == "分"
-              and credit.get("balance") == sum(e.get("delta", 0) for e in credit.get("entries", [])),
-              {"status": credit_status, "balance": credit.get("balance")})
+        # 计费接口已下线：活 API 应 404（自用系统不搞计费）。
+        # 404 响应体可能是纯文本（鉴权中间件），只取状态码不硬解 JSON。
+        req = urllib.request.Request(BASE + "/v1/credits")
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                credit_status = resp.status
+        except urllib.error.HTTPError as exc:
+            credit_status = exc.code
+        check("credits API retired (404)", credit_status == 404, {"status": credit_status})
 
         status, body = get("/v1/channels")
         channels = body.get("items", [])

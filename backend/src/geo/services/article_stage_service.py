@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 from geo.domain import article_stage as stages
 
-# 与 credit_service 相同的本地时区口径：阶段时间给人看，不用 UTC
+# 本地时区口径：阶段时间给人看，不用 UTC
 _TZ = timezone(timedelta(hours=8))
 
 

@@ -2,7 +2,7 @@
 
 背景：审查发现若干「文档写已完成，库里对不上」的落差——
   - README:521 / video-reference-plan:390 说监控对象 19 个，当前库只有个位数；
-  - 决策 009:22 说 credit_ledger「每次生成记一条流水」，库里 0 行；
+  - 决策 009:22 曾说 credit_ledger「每次生成记一条流水」，库里 0 行（该决策的计费部分已废弃）；
   - 决策 011 说真实发布，publication 里 published 多为 seed 的 demo-article 假链接。
 
 这些落差靠人肉翻库才发现。本脚本把三项做成可复现对账：打印实际值、承诺值、差额，
@@ -38,11 +38,6 @@ PROMISES = {
         "source": "README.md:521 / docs/video-reference-plan.md:390",
         "label": "监控对象数（文档承诺 19）",
     },
-    "credit_ledger_rows": {
-        "expected": 1,  # 「每次生成记一条流水」→ 至少 1 行才算真接线
-        "source": "docs/decisions/009-full-replica.md:22",
-        "label": "积分流水行数（决策009:每次生成记一条，≥1）",
-    },
     "real_publications": {
         "expected": 1,  # 至少 1 篇真发出去（URL 可访问且非 demo 假链）
         "source": "docs/decisions/011-real-channel-integration.md / effect-pilot-plan.md:79",
@@ -62,12 +57,6 @@ def measure(db_path: Path) -> dict:
     try:
         tracker_count = _count(conn, "SELECT COUNT(*) FROM tracker")
 
-        # credit_ledger 表可能还没建（老库），视为 0 而不是崩。
-        try:
-            ledger_rows = _count(conn, "SELECT COUNT(*) FROM credit_ledger")
-        except sqlite3.OperationalError:
-            ledger_rows = 0
-
         # 真实发布 = status='published' 且 published_url 是 http(s) 且不是 seed 的 demo-article 假链。
         # 口径与前端 pubtextcheck 的 isValidUrl 保持一致。
         try:
@@ -84,7 +73,6 @@ def measure(db_path: Path) -> dict:
             real_pubs, all_published = 0, 0
         return {
             "tracker_count": tracker_count,
-            "credit_ledger_rows": ledger_rows,
             "real_publications": real_pubs,
             "published_raw": all_published,
         }
