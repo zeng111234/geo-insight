@@ -74,17 +74,26 @@ try {
         String(urlTotalBefore) + " → " + String(urlTotalAfter));
   check(jsErrors.length === 0, "全程无 JS 异常", jsErrors.join("; ").slice(0, 120));
 
-  // 翻到第 2 页（媒体排行）
+  // 页码条：紧凑 ‹ 1 2 3... ›，一行放得下（不是竖排文字）
+  check(await ev(`!!document.querySelector('#media .pager .pgnum')`), "紧凑页码条有数字按钮");
+  check(await ev(`document.querySelectorAll('#media .pager .pgnum').length >= 2`), "页码条有多个页码");
+  check(await ev(`!!document.querySelector('#media .pager .pgnum.on')`), "当前页高亮");
+  var nowOn = await ev(`document.querySelector('#media .pager .pgnum.on').textContent`);
+  check(nowOn === "1", "初始停在第1页", String(nowOn));
+  // 页码条不能出现竖排：检测是否有 IME 换行导致的超高（按钮高度应≈26px）
+  var btnH = await ev(`Math.round(document.querySelector('#media .pager .pgnum').getBoundingClientRect().height)`);
+  check(btnH <= 34, "页码按钮是横排紧凑的（未竖排）", btnH + "px");
+
+  // 点页码 2 翻页
   var page2 = await ev(`(function(){
-    var btns=document.querySelectorAll('#media .pgbtn');
-    for(var i=0;i<btns.length;i++){ if(btns[i].textContent.indexOf('下一页')>=0 && !btns[i].disabled){btns[i].click();return true;} }
+    var ns=document.querySelectorAll('#media .pager .pgnum');
+    for(var i=0;i<ns.length;i++){ if(ns[i].textContent==='2' && !ns[i].disabled){ns[i].click();return true;} }
     return false;
   })()`);
-  check(page2, "媒体排行可翻到第2页");
+  check(page2, "点页码2可翻页");
   await sleep(600);
-  check(await ev(`document.querySelector('#media .pginfo') && document.querySelector('#media .pginfo').textContent.indexOf('第 2')>=0`),
-        "翻页后页码显示第2页",
-        String(await ev(`document.querySelector('#media .pginfo') ? document.querySelector('#media .pginfo').textContent : ''`)));
+  var nowOn2 = await ev(`document.querySelector('#media .pager .pgnum.on') ? document.querySelector('#media .pager .pgnum.on').textContent : ''`);
+  check(nowOn2 === "2", "翻页后高亮第2页", String(nowOn2));
 
   console.log(pass + " passed, " + fail + " failed");
   process.exitCode = fail === 0 ? 0 : 1;

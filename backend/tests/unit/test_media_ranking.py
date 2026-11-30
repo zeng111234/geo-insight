@@ -48,10 +48,14 @@ class MediaRankingContractTest(unittest.TestCase):
         self.assertIn("clearMedia", self.html, "缺清除筛选入口")
 
     def test_media_pagination(self):
-        """媒体多时翻页，不能只显示一页。"""
+        """媒体多时翻页，不能只显示一页；窄栏必须用紧凑页码条不能用会竖排的公共 pager。"""
         self.assertIn("MEDIA_PAGE_SIZE", self.html, "媒体分页常量缺失")
         self.assertIn('G.pagerInit("media", renderMedia)', self.html, "媒体分页没接上组件")
-        self.assertIn('G.pagerNav("media"', self.html, "媒体分页导航缺失")
+        self.assertIn("function mediaPager", self.html, "缺紧凑页码条函数")
+        self.assertIn('class="pgnum', self.html, "页码按钮缺失")
+        # 媒体排行不再用会竖排的公共 pagerNav
+        self.assertNotIn('G.pagerNav("media"', self.html, "窄栏还在用公共 pager，会被挤成竖排")
+        self.assertIn("#media .pager .pgnum.on", self.html, "缺当前页高亮样式")
 
     def test_urls_reset_on_media_change(self):
         """点媒体换筛选后，URL 明细必须回第 1 页，否则可能越界空列表。"""

@@ -28,6 +28,22 @@
   .urlcell { max-width: 340px; word-break: break-all; }
   .media-filter-bar { display: flex; align-items: center; gap: 8px; padding: 7px 12px; font-size: var(--fs-caption); color: var(--muted); }
   .media-filter-bar button { margin-left: auto; }
+  /* 媒体排行在 260px 窄栏里，公共 .pager 会被挤成竖排文字。
+     换成紧凑页码条：‹ 1 2 3 4 5 6 ›，一行放得下；页码超多时首尾+省略号。 */
+  #media .pager { flex-wrap: nowrap; justify-content: center; gap: 3px; padding: 9px 6px 3px; }
+  #media .pager .pgbtn {
+    flex: none; padding: 3px 8px; min-width: 26px; white-space: nowrap;
+    line-height: 1.4; font-size: var(--fs-caption);
+  }
+  #media .pager .pgnum {
+    flex: none; min-width: 26px; height: 26px; padding: 0; border: 1px solid var(--border);
+    border-radius: 6px; background: var(--panel); color: var(--text); cursor: pointer;
+    font: inherit; font-size: var(--fs-caption);
+  }
+  #media .pager .pgnum:hover { border-color: var(--accent); color: var(--accent-ink); }
+  #media .pager .pgnum.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  #media .pager .pgdot { color: var(--muted); padding: 0 1px; }
+  #media .pager .pginfo, #media .pager .pgjump { display: none; }
 </style>
 </head>
 <body>
@@ -123,6 +139,31 @@
     } catch (e) { G.fail(e, ["urls"]); }
   }
 
+  // 媒体排行的紧凑页码条：‹ 1 2 3 ... 6 ›，一行放得下窄栏。
+  // 复用 app.js 的 pager 委托（data-pager + data-dir 相对偏移），不自造事件。
+  function mediaPager(st, pages) {
+    if (pages <= 1) return "";
+    var h = '<div class="pager">';
+    h += '<button type="button" class="pgbtn" data-pager="media" data-dir="-1"' +
+      (st.page <= 1 ? " disabled" : "") + ">‹</button>";
+    // 页码多时只显示首尾与当前附近，中间用省略号，避免 260px 栏被撑爆
+    var nums = [];
+    for (var i = 1; i <= pages; i++) {
+      if (pages <= 8 || i === 1 || i === pages || Math.abs(i - st.page) <= 1) nums.push(i);
+      else if (nums[nums.length - 1] !== "...") nums.push("...");
+    }
+    nums.forEach(function (n) {
+      if (n === "...") { h += '<span class="pgdot">…</span>'; return; }
+      h += '<button type="button" class="pgnum' + (n === st.page ? " on" : "") +
+        '" data-pager="media" data-dir="' + (n - st.page) + '"' +
+        (n === st.page ? " disabled" : "") + ">" + n + "</button>";
+    });
+    h += '<button type="button" class="pgbtn" data-pager="media" data-dir="1"' +
+      (st.page >= pages ? " disabled" : "") + ">›</button>";
+    h += "</div>";
+    return h;
+  }
+
   // 媒体排行：全部展示 + 翻页 + 点击筛选下方明细。
   // state.media 存当前选中的媒体名；再点同一条取消筛选。
   function renderMedia() {
@@ -149,7 +190,7 @@
         '<span class="mono">' + G.num(m.count) + '</span>' +
         '<span class="muted">' + G.pct(m.share) + '</span></button>';
     }).join("");
-    $("media").innerHTML = bar + rows + G.pagerNav("media", st.page, pages, media.length);
+    $("media").innerHTML = bar + rows + mediaPager(st, pages);
   }
 
   // 点击媒体行 → 切换筛选 → 明细回第 1 页重取
