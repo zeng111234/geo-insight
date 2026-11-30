@@ -81,6 +81,17 @@ class StudioLayoutTest(unittest.TestCase):
         self.assertIn('id="publishBtn"', HTML)
         self.assertIn('id="publishState"', HTML)
 
+    def test_ai_generate_button_on_top_bar(self):
+        """AI 生成不能藏在「新建文章」二级面板里——顶部要有一键入口。"""
+        self.assertIn('id="aiGenerateTop"', HTML, "顶部缺 AI 生成按钮")
+        self.assertIn("✦ AI 生成文章", HTML, "顶部按钮文案不对")
+        self.assertIn(
+            '$("aiGenerateTop").addEventListener',
+            HTML,
+            "顶部按钮没绑事件",
+        )
+        self.assertIn("ensureQuestions()", HTML, "一键生成前没确保问题列表已加载")
+
 
 if __name__ == "__main__":
     unittest.main()
