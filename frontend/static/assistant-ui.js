@@ -16,8 +16,31 @@
   var API = location.protocol === "file:"
     ? "http://127.0.0.1:8123/v1"
     : "/v1";
-  var PROMPT = "回答基于当前监控对象的真实数据快照，由 DeepSeek 实时生成。" +
-    "数据不足时助手会直说，不会编造。";
+  var PROMPT = "能查系统里任何真实数据，也能做低风险操作（改采样、导入问题、生成报告/草稿等）；" +
+    "删除和发布会先给你确认卡。数字都来自工具查询，不编造。";
+
+  // 工具步骤/确认卡的样式由本脚本自带注入——顶栏抽屉在其它页面也存在，
+  // 不能依赖只有 index.html 才有的内联样式。
+  var STYLE_ID = "assistantToolStyle";
+  function ensureStyle() {
+    if (document.getElementById(STYLE_ID)) return;
+    var style = document.createElement("style");
+    style.id = STYLE_ID;
+    style.textContent =
+      ".asst-steps{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:4px}" +
+      ".asst-step{font-size:var(--fs-caption,12px);color:var(--muted,#6b7280);line-height:1.5}" +
+      ".asst-step-tag{display:inline-block;padding:0 5px;border-radius:4px;" +
+      "background:var(--panel-2,#f6f7fa);border:1px solid var(--border,#d8dde7);margin-right:4px}" +
+      ".asst-step.need_confirmation .asst-step-tag{color:var(--amber-ink,#92400e);" +
+      "border-color:var(--amber-line,#fcd34d);background:var(--amber-tint,#fffbeb)}" +
+      ".asst-step.error .asst-step-tag{color:var(--red-ink,#b91c1c);border-color:var(--red-line,#fecaca)}" +
+      ".asst-confirm{margin-top:10px;padding:10px 12px;border-radius:8px;" +
+      "border:1px solid var(--amber-line,#fcd34d);background:var(--amber-tint,#fffbeb)}" +
+      ".asst-confirm-title{font-size:var(--fs-meta,13px);font-weight:500;color:var(--amber-ink,#92400e)}" +
+      ".asst-confirm-detail{font-size:var(--fs-caption,12px);color:var(--muted,#6b7280);margin-top:4px}";
+    document.head.appendChild(style);
+  }
+  ensureStyle();
 
   function esc(v) {
     return String(v === null || v === undefined ? "" : v)
@@ -85,6 +108,34 @@
       render();
     }
 
+    function stepsHtml(steps) {
+      if (!steps || !steps.length) return "";
+      var items = steps.map(function (s) {
+        var tag = s.status === "error" ? "失败" : s.status === "need_confirmation" ? "待确认"
+          : s.status === "confirmed" ? "已确认" : "完成";
+        return '<li class="asst-step ' + esc(s.status) + '">' +
+          '<span class="asst-step-tag">' + tag + "</span> " + esc(s.summary || s.tool) + "</li>";
+      }).join("");
+      return '<ul class="asst-steps">' + items + "</ul>";
+    }
+
+    function confirmHtml(steps) {
+      var pending = (steps || []).filter(function (s) {
+        return s.status === "need_confirmation" && s.confirm_token;
+      });
+      if (!pending.length) return "";
+      return pending.map(function (s, i) {
+        return '<div class="asst-confirm" data-token="' + esc(s.confirm_token) + '"' +
+          ' data-tool="' + esc(s.tool) + '" data-index="' + i + '">' +
+          '<div class="asst-confirm-title">此操作不可撤销，确认执行？</div>' +
+          '<div class="asst-confirm-detail">' + esc(s.summary || s.tool) + "</div>" +
+          '<div class="row" style="margin-top:8px">' +
+          '<button type="button" class="danger small" data-asst-confirm="yes">确认执行</button>' +
+          '<button type="button" class="ghost small" data-asst-confirm="no">取消</button>' +
+          "</div></div>";
+      }).join("");
+    }
+
     function messageHtml(m) {
       if (m.role === "error") {
         return '<div class="asst-msg error"><div class="who">请求失败</div>' +
@@ -95,8 +146,10 @@
       var who = m.role === "user"
         ? "你"
         : '<span class="asst-av">' + logo() + "</span> AI 助手 · DeepSeek";
+      var extra = m.role === "assistant"
+        ? stepsHtml(m.steps) + confirmHtml(m.steps) : "";
       return '<div class="asst-msg ' + m.role + '"><div class="who">' + who +
-        '</div><div class="text">' + body + "</div>" + meta + "</div>";
+        '</div><div class="text">' + body + "</div>" + extra + meta + "</div>";
     }
 
     function render() {
@@ -138,31 +191,48 @@
       }
       var button = container.querySelector("#asstSend");
       if (button && !busy) button.addEventListener("click", send);
+      // 确认卡的事件委托：容器只绑一次，render 重建 DOM 后按钮依然有效。
+      if (!container.dataset.asstConfirmBound) {
+        container.dataset.asstConfirmBound = "1";
+        container.addEventListener("click", function (e) {
+          var btn = e.target.closest("[data-asst-confirm]");
+          if (!btn) return;
+          var card = btn.closest(".asst-confirm");
+          if (!card) return;
+          var token = card.getAttribute("data-token");
+          if (btn.getAttribute("data-asst-confirm") === "no") {
+            messages.forEach(function (m) {
+              if (!m.steps) return;
+              m.steps = m.steps.filter(function (s) { return s.confirm_token !== token; });
+            });
+            messages.push({ role: "assistant", text: "已取消，没有执行该操作。" });
+            render();
+            return;
+          }
+          // 确认后立刻清掉所有同名确认卡，防重复点击执行两次。
+          messages.forEach(function (m) {
+            if (!m.steps) return;
+            m.steps = m.steps.filter(function (s) { return s.confirm_token !== token; });
+          });
+          confirmAction(token, card.getAttribute("data-tool"));
+        });
+      }
     }
 
-    async function send() {
-      if (busy) return;
-      var input = container.querySelector("#asstQuestion");
-      var question = (input ? input.value : "").trim();
-      if (!question) { notify("先写个问题", "warn"); return; }
-      if (!trackerId) { notify("先选一个监控对象", "warn"); return; }
+    async function call(body, stateText) {
       busy = true;
-      messages.push({ role: "user", text: question });
-      input.value = "";
       render();
       var state = container.querySelector("#asstState");
-      if (state) state.textContent = "正在基于真实数据回答…";
+      if (state) state.textContent = stateText;
       try {
         var data = await request("/assistant/ask", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ question: question, tracker_id: trackerId })
+          body: JSON.stringify(body)
         });
         messages.push({
-          role: "assistant", text: data.answer,
-          meta: data.snapshot_period
-            ? "数据区间 " + data.snapshot_period.from + "～" + data.snapshot_period.to
-            : ""
+          role: "assistant", text: data.answer, steps: data.steps || [],
+          meta: data.tool_rounds ? "调用工具 " + data.tool_rounds + " 次" : ""
         });
       } catch (e) {
         messages.push({ role: "error", text: e.message || "请求失败" });
@@ -170,6 +240,33 @@
         busy = false;
         render();
       }
+    }
+
+    async function send() {
+      if (busy) return;
+      var input = container.querySelector("#asstQuestion");
+      var question = (input ? input.value : "").trim();
+      if (!question) { notify("先写个问题", "warn"); return; }
+      messages.push({ role: "user", text: question });
+      if (input) input.value = "";
+      await call(
+        { question: question, tracker_id: trackerId },
+        "正在查系统数据并回答…"
+      );
+    }
+
+    async function confirmAction(token, tool) {
+      if (busy || !token || !tool) return;
+      messages.push({ role: "user", text: "确认执行：" + tool });
+      await call(
+        {
+          question: "用户已确认执行 " + tool + "，请回报执行结果。",
+          tracker_id: trackerId,
+          confirm_token: token,
+          confirmed_tool: tool
+        },
+        "正在执行确认的操作…"
+      );
     }
 
     if (!opts.trackerId) loadTrackers(); else render();

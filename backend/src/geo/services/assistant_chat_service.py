@@ -146,6 +146,204 @@ def ask(
     }
 
 
+MAX_TOOL_ROUNDS = 4
+
+
+def _call_llm(
+    messages: list[dict],
+    *,
+    system: str = "",
+    tools: list[dict] | None = None,
+    api_key: str | None = None,
+    model: str | None = None,
+    timeout: float | None = None,
+    transport: Transport | None = None,
+) -> tuple[dict, dict]:
+    """裸调一次 Anthropic 兼容端点，返回 (原始响应体, 统计)。
+
+    与 ask() 的区别：支持 system/tools 与任意 messages 结构（多轮工具循环）。
+    不在内部存原始响应——由调用方在整轮结束后统一存档，避免每轮都落一条。
+    """
+    key = api_key or keys.get_key("deepseek")
+    if not key:
+        raise ChatError("NOT_CONFIGURED", "没有 DeepSeek key，AI 助手不可用")
+    payload = {
+        "model": model or os.getenv("GEO_DEEPSEEK_WRITER_MODEL", DEFAULT_MODEL),
+        "max_tokens": MAX_TOKENS + 400,
+        "stream": False,
+        "messages": messages,
+    }
+    if system:
+        payload["system"] = system
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = {"type": "auto"}
+    headers = {
+        "x-api-key": key,
+        "anthropic-version": "2023-06-01",
+        "Accept": "application/json",
+    }
+    use_transport = transport or post_json
+    try:
+        response = use_transport(
+            ENDPOINT, payload, headers,
+            timeout if timeout is not None else float(os.getenv("GEO_COLLECT_TIMEOUT", DEFAULT_TIMEOUT)),
+        )
+    except Exception as exc:
+        try:
+            raise_for_network(exc, "AI 助手", 60)
+        except CollectorError as net_exc:
+            raise ChatError(net_exc.code, str(net_exc)) from exc
+        raise
+    try:
+        raise_for_status(response, "AI 助手")
+    except CollectorError as exc:
+        raise ChatError(exc.code, str(exc)) from exc
+    try:
+        raw = json.loads(response.body.decode("utf-8", "replace"))
+    except ValueError as exc:
+        raise ChatError("BAD_RESPONSE", f"助手响应不是 JSON：{exc}") from exc
+    usage = raw.get("usage") or {}
+    return raw, {
+        "model_version": raw.get("model") or payload["model"],
+        "token_in": usage.get("input_tokens"),
+        "token_out": usage.get("output_tokens"),
+        "latency_ms": response.elapsed_ms if isinstance(response, HttpResponse) else None,
+    }
+
+
+def _text_of(content) -> str:
+    """从 Anthropic content 数组里抽纯文本，忽略 tool_use 块。"""
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return ""
+    return "".join(
+        str(b.get("text") or "") for b in content
+        if isinstance(b, dict) and b.get("type") == "text"
+    ).strip()
+
+
+def ask_with_tools(
+    conn,
+    tenant_id: str,
+    question: str,
+    *,
+    tracker_id: str | None = None,
+    confirm_token: str | None = None,
+    confirmed_tool: str | None = None,
+    api_key: str | None = None,
+    model: str | None = None,
+    timeout: float | None = None,
+    transport: Transport | None = None,
+) -> dict:
+    """带系统工具调用的助手：只读/安全写直接执行，危险操作先给确认卡。
+
+    confirm_token + confirmed_tool 是用户点了确认后的第二次调用：
+    先执行危险操作，把结果作为工具结果交给 LLM 总结。
+    """
+    from geo.services import assistant_tools as tools
+
+    if not available():
+        raise ChatError("NOT_CONFIGURED", "没有配置 LLM key，AI 助手不可用")
+
+    steps: list[dict] = []
+    system = (
+        "你是 GEO Insight 系统的运营助手。你可以调用工具查询真实数据、执行低风险操作。\n"
+        "硬性要求：\n"
+        "1. 数据必须来自工具返回，不许凭记忆或推测报数字；工具没给就说没查到。\n"
+        "2. 涉及具体监控对象时先调 list_trackers 拿 ID，不要猜 ID。\n"
+        "3. 标【危险】的操作会返回 need_confirmation：把确认卡交给用户、不要声称已完成，"
+        "等用户确认后再说执行结果。\n"
+        "4. 安全写操作执行后，明确告诉用户做了什么、结果是什么。\n"
+        "5. 回答简洁中文，不写套话，不给「保证提升」这类承诺。"
+    )
+
+    pre_result = None
+    if confirm_token and confirmed_tool:
+        try:
+            pre_result = tools.execute_confirmed(conn, confirm_token, tenant_id)
+            steps.append({
+                "tool": confirmed_tool, "status": "confirmed",
+                "summary": f"已确认执行 {confirmed_tool}",
+            })
+        except tools.ToolError as exc:
+            pre_result = {"error": exc.code, "message": exc.message}
+            steps.append({"tool": confirmed_tool, "status": "error", "summary": exc.message})
+
+    first_content: list = [{"type": "text", "text": question.strip()[:2000]}]
+    if pre_result is not None:
+        first_content.append({
+            "type": "text",
+            "text": f"用户已确认执行 {confirmed_tool}，工具结果：{json.dumps(pre_result, ensure_ascii=False)}",
+        })
+    if tracker_id:
+        first_content.append({"type": "text", "text": f"当前页面关注的监控对象 ID：{tracker_id}"})
+
+    messages = [{"role": "user", "content": first_content}]
+    raw_final = None
+    stats: dict = {}
+    last_tokens = [0, 0]
+
+    for _ in range(MAX_TOOL_ROUNDS):
+        raw, round_stats = _call_llm(
+            messages, system=system, tools=tools.tool_definitions(),
+            api_key=api_key, model=model, timeout=timeout, transport=transport,
+        )
+        raw_final = raw
+        stats = round_stats
+        u = raw.get("usage") or {}
+        last_tokens = [u.get("input_tokens") or 0, u.get("output_tokens") or 0]
+        content = raw.get("content") or []
+        tool_uses = [b for b in content if isinstance(b, dict) and b.get("type") == "tool_use"]
+        if not tool_uses:
+            break
+
+        results = []
+        for block in tool_uses:
+            name = block.get("name") or ""
+            args = block.get("input") or {}
+            try:
+                out = tools.execute(conn, name, args, tenant_id)
+                status = "need_confirmation" if out.get("need_confirmation") else "ok"
+                steps.append({
+                    "tool": name, "status": status,
+                    "summary": out.get("summary") or name,
+                    "confirm_token": out.get("confirm_token"),
+                    "arguments": out.get("arguments"),
+                })
+            except tools.ToolError as exc:
+                out = {"error": exc.code, "message": exc.message}
+                steps.append({"tool": name, "status": "error", "summary": exc.message})
+            results.append({
+                "type": "tool_result",
+                "tool_use_id": block.get("id"),
+                "content": json.dumps(out, ensure_ascii=False),
+            })
+
+        # Anthropic 要求 tool_result 必须在同一条 user 消息里、且排在文本之前。
+        messages.append({"role": "assistant", "content": content})
+        messages.append({"role": "user", "content": results})
+    else:
+        raise ChatError("TOOL_LOOP_LIMIT", "工具调用轮数超过上限，请缩小问题范围重试")
+
+    answer = _text_of(raw_final.get("content") if raw_final else None)
+    if not answer:
+        answer = "我调用了工具但没能生成文字结论，请换个问法重试。"
+    raw_uri, save_error = save_raw("deepseek-assistant-tools", raw_final or {})
+    return {
+        "answer": answer,
+        "steps": steps,
+        "model_version": stats.get("model_version"),
+        "token_in": last_tokens[0],
+        "token_out": last_tokens[1],
+        "raw_uri": raw_uri,
+        "raw_save_error": save_error,
+        "latency_ms": stats.get("latency_ms"),
+        "tool_rounds": len(steps),
+    }
+
+
 def ask_for_tracker(
     conn,
     tenant_id: str,

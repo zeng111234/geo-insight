@@ -1935,9 +1935,10 @@ async def methodology(request: Request):
 
 
 async def assistant_ask(request: Request):
-    """AI 助手：基于系统真实数据快照回答问题，真调 LLM。
+    """AI 助手：带系统工具调用，能查真实数据、执行低风险操作、危险操作先确认。
 
-    自用系统不搞计费：不扣分、不记流水；快照只来自库里真实数据，回答不臆造。
+    自用系统不搞计费：不扣分、不记流水；数据只来自工具返回的真实库内容。
+    带 confirm_token + confirmed_tool 时是用户点了确认卡后的第二次调用。
     """
     from geo.services import assistant_chat_service as chat
 
@@ -1947,20 +1948,31 @@ async def assistant_ask(request: Request):
     question = str(payload.get("question") or "").strip()
     if not question:
         return _error(request, "VALIDATION_ERROR", "question must not be empty")
-    if len(question) > 1000:
-        return _error(request, "VALIDATION_ERROR", "question too long (max 1000)")
+    if len(question) > 2000:
+        return _error(request, "VALIDATION_ERROR", "question too long (max 2000)")
     tracker_id = str(payload.get("tracker_id") or "").strip()
+    confirm_token = str(payload.get("confirm_token") or "").strip()
+    confirmed_tool = str(payload.get("confirmed_tool") or "").strip()
+    if bool(confirm_token) != bool(confirmed_tool):
+        return _error(request, "VALIDATION_ERROR", "confirm_token 与 confirmed_tool 必须成对")
 
     if not chat.available():
         return _error(request, "NOT_CONFIGURED", "没有配置 LLM key，AI 助手不可用", 503)
 
     conn = db.connect()
     try:
-        result = chat.ask_for_tracker(conn, _tenant(request), tracker_id, question)
+        result = chat.ask_with_tools(
+            conn, _tenant(request), question,
+            tracker_id=tracker_id or None,
+            confirm_token=confirm_token or None,
+            confirmed_tool=confirmed_tool or None,
+        )
         return JSONResponse(result)
     except chat.ChatError as exc:
         status = 404 if exc.code == "NOT_FOUND" else (
-            503 if exc.code.startswith("NOT_") else 502
+            400 if exc.code in ("CONFIRM_EXPIRED", "CONFIRM_INVALID") else (
+                503 if exc.code.startswith("NOT_") else 502
+            )
         )
         return _error(request, exc.code, exc.message, status)
     finally:
