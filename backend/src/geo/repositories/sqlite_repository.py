@@ -359,13 +359,16 @@ def citation_summary(
     for r in by_type:
         r["share"] = round(r["count"] / total, 4) if total else None
 
+    # 媒体排行返回全部（不再 LIMIT 10）：前端要全部展示 + 可点击筛选 + 分页，
+    # 截到 10 个会让「共 58 个媒体」只显示 10 个，点了也没法筛剩下的。
+    # 媒体数受域名基数约束（实测几十个），一次返回可控。
     top_media = [
         dict(r)
         for r in conn.execute(
             f"""
             SELECT COALESCE(c.media_name, c.domain) AS media_name, COUNT(*) AS count
             {base}
-            GROUP BY media_name ORDER BY count DESC LIMIT 10
+            GROUP BY media_name ORDER BY count DESC
             """,
             params,
         ).fetchall()
@@ -929,11 +932,14 @@ def url_dedup_citations(
     media_type: str | None = None,
     client: str | None = None,
     cite_type: str | None = None,
+    media: str | None = None,
 ) -> dict:
     """FR-020：内容明细按 URL 去重，次数仍按出现次数累计。
 
     totals 是全量口径（不是当前页）；items 按 limit/offset 分页，默认 100 行。
     以前 totals 在 LIMIT 后的行上求和，数据一厚就出现「3254 次引用只报 100 次出现」。
+    media：媒体排行点选后按媒体名精确筛选；排行里 media_name 为 NULL 时用 domain，
+    所以这里两个字段都要匹配。
     """
     where, params = _filters(tracker_id, start, end, None, None, client)
     if media_type:
@@ -942,6 +948,9 @@ def url_dedup_citations(
     if cite_type:  # H2-7:合法值由 domain.citation.citation_type_filter 保证
         where += " AND c.cite_type = ?"
         params = [*params, cite_type]
+    if media:
+        where += " AND (c.media_name = ? OR c.domain = ?)"
+        params = [*params, media, media]
     totals = conn.execute(
         f"""
         SELECT COUNT(DISTINCT c.url) AS total_urls, COUNT(*) AS total_occurrences

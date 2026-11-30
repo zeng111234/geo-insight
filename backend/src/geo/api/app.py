@@ -827,6 +827,8 @@ async def citations_detail(request: Request):
         # mediaType：视频/图文引用 tab 只需要某一类，在服务端过滤，
         # 否则前端得先拉全量再去重分页，页码会算错
         media_type = (request.query_params.get("mediaType") or "").strip() or None
+        # 媒体排行点击后按媒体名筛选明细；限制长度避免拿它做超长匹配。
+        media = (request.query_params.get("media") or "").strip()[:200] or None
         client, client_err = _client_param(request)
         if client_err:
             return client_err
@@ -844,11 +846,13 @@ async def citations_detail(request: Request):
             media_type=media_type,
             cite_type=cite_type,
             client=client,
+            media=media,
         )
         return JSONResponse({
             "items": detail["items"],
             "media_type": media_type,
             "cite_type": cite_type,
+            "media": media,
             "total_urls": detail["total_urls"],
             "total_occurrences": detail["total_occurrences"],
             "page": {"page": page, "limit": limit, "total": detail["total_urls"]},

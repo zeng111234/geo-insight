@@ -14,12 +14,20 @@
   .src-grid > .panel { display: flex; flex-direction: column; min-width: 0; }
   .src-grid #media { flex: 1; overflow-y: auto; min-height: 0; }
   @media (max-width: 1100px) { .src-grid { grid-template-columns: 1fr; } }
-  .media-row { display: flex; align-items: center; gap: 9px; padding: 7px 12px; border-bottom: 1px solid var(--border); }
+  .media-row { display: flex; align-items: center; gap: 9px; padding: 7px 12px; border-bottom: 1px solid var(--border);
+    width: 100%; text-align: left; background: transparent; border-left: 0; border-right: 0; border-top: 0;
+    color: inherit; cursor: pointer; font: inherit; }
   .media-row:last-child { border-bottom: none; }
+  .media-row:hover { background: var(--panel-2); }
+  .media-row.on { background: var(--accent-weak); box-shadow: inset 3px 0 0 var(--accent); }
   .media-row .rank { width: 20px; height: 20px; border-radius: 5px; background: var(--panel-2); color: var(--muted); font-size: var(--fs-caption); display: grid; place-items: center; flex: none; }
   .media-row:nth-child(-n+3) .rank { background: var(--accent-weak); color: var(--accent-ink); }
-  .media-row .nm { flex: 1; font-size: var(--fs-meta); }
+  .media-row.on .rank { background: var(--accent); color: #fff; }
+  .media-row .nm { flex: 1; font-size: var(--fs-meta); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .media-row .hit { color: var(--accent-ink); font-size: var(--fs-caption); }
   .urlcell { max-width: 340px; word-break: break-all; }
+  .media-filter-bar { display: flex; align-items: center; gap: 8px; padding: 7px 12px; font-size: var(--fs-caption); color: var(--muted); }
+  .media-filter-bar button { margin-left: auto; }
 </style>
 </head>
 <body>
@@ -62,6 +70,7 @@
 <script>
 (function () {
   var G = window.GEO, $ = G.$, esc = G.esc;
+  var state = { media: "", topMedia: [] };   // 当前选中的媒体（点击排行筛选明细用）
 
   function stat(label, value, sub) {
     return '<div class="card"><div class="label">' + esc(label) + '</div><div class="value">' + esc(value) +
@@ -81,6 +90,7 @@
   // 内容明细是全量去重后的 URL 清单（2000+），必须按页去服务端取，
   // 否则「共 2435 个 URL」却只能翻到第 100 条，又是一个假总数。
   var URL_PAGE_SIZE = 10;
+  var MEDIA_PAGE_SIZE = 10;   // 媒体排行每页条数，多了翻页
 
   async function loadUrls() {
     var t = G.tracker(); if (!t) return;
@@ -91,7 +101,8 @@
     } else { window.__lastCiteType = $("citeType").value; }
     try {
       var typeQ = $("citeType").value ? "&citeType=" + $("citeType").value : "";
-      var detail = await G.get("/trackers/" + t + "/citations?" + G.dates() + typeQ +
+      var mediaQ = state.media ? "&media=" + encodeURIComponent(state.media) : "";
+      var detail = await G.get("/trackers/" + t + "/citations?" + G.dates() + typeQ + mediaQ +
         "&limit=" + URL_PAGE_SIZE + "&page=" + st.page);
       var items = detail.items || [];
       var total = detail.total_urls || 0;
@@ -112,6 +123,52 @@
     } catch (e) { G.fail(e, ["urls"]); }
   }
 
+  // 媒体排行：全部展示 + 翻页 + 点击筛选下方明细。
+  // state.media 存当前选中的媒体名；再点同一条取消筛选。
+  function renderMedia() {
+    var media = state.topMedia || [];
+    $("mediaMeta").textContent = media.length + " 个媒体";
+    if (!media.length) { $("media").innerHTML = G.empty("该周期没有引用记录"); return; }
+
+    var st = G.pagerInit("media", renderMedia);
+    var pages = Math.max(1, Math.ceil(media.length / MEDIA_PAGE_SIZE));
+    if (st.page > pages) st.page = pages;
+    var slice = media.slice((st.page - 1) * MEDIA_PAGE_SIZE, st.page * MEDIA_PAGE_SIZE);
+
+    var bar = state.media
+      ? '<div class="media-filter-bar">已筛选：<strong>' + esc(state.media) + '</strong>' +
+        '<button type="button" class="small ghost" id="clearMedia">清除筛选</button></div>'
+      : "";
+    var rows = slice.map(function (m, i) {
+      var globalRank = (st.page - 1) * MEDIA_PAGE_SIZE + i + 1;
+      var on = m.media_name === state.media;
+      return '<button type="button" class="media-row' + (on ? " on" : "") + '" data-media="' +
+        esc(m.media_name) + '" title="点击筛选该媒体的内容明细">' +
+        '<span class="rank">' + globalRank + '</span>' +
+        '<span class="nm">' + esc(m.media_name) + '</span>' +
+        '<span class="mono">' + G.num(m.count) + '</span>' +
+        '<span class="muted">' + G.pct(m.share) + '</span></button>';
+    }).join("");
+    $("media").innerHTML = bar + rows + G.pagerNav("media", st.page, pages, media.length);
+  }
+
+  // 点击媒体行 → 切换筛选 → 明细回第 1 页重取
+  $("media").addEventListener("click", function (e) {
+    var clear = e.target.closest("#clearMedia");
+    if (clear) {
+      state.media = "";
+      G.pagerReset("urls");
+      renderMedia(); loadUrls();
+      return;
+    }
+    var row = e.target.closest("[data-media]");
+    if (!row) return;
+    var name = row.getAttribute("data-media");
+    state.media = (state.media === name ? "" : name);
+    G.pagerReset("urls");
+    renderMedia(); loadUrls();
+  });
+
   async function load() {
     var t = G.tracker(); if (!t) return;
     G.pagerReset("urls");
@@ -124,13 +181,12 @@
         stat("引用内容", G.num(sum.unique_urls), "不同 URL 数") +
         stat("视频引用占比", G.pct(sum.video_share), "视频类引用 / 全部引用");
 
-      var media = sum.top_media || [];
-      $("mediaMeta").textContent = media.length + " 个媒体";
-      $("media").innerHTML = media.length ? media.map(function (m, i) {
-        return '<div class="media-row"><span class="rank">' + (i + 1) + '</span><span class="nm">' +
-          esc(m.media_name) + '</span><span class="mono">' + G.num(m.count) + "</span>" +
-          '<span class="muted">' + G.pct(m.share) + "</span></div>";
-      }).join("") : G.empty("该周期没有引用记录");
+      state.topMedia = sum.top_media || [];
+      // 换了对象/日期后，原来选中的媒体可能不在新结果里——清掉避免筛出空列表还显示选中态。
+      if (state.media && !state.topMedia.some(function (m) { return m.media_name === state.media; })) {
+        state.media = "";
+      }
+      renderMedia();
 
       $("types").innerHTML = bars(sum.by_type);
       var unknown = sum.unknown_published_share;
