@@ -149,13 +149,18 @@
     var demoCount = pubs.filter(function (x) {
       return x.p.status === "published" && !isValidUrl(x.p.published_url);
     }).length;
-    var connected = channels.filter(function (c) { return c.status === "connected"; }).length;
+    // 陈旧的「已连接」不能算进可直接发帖的渠道——上次检测有效不代表现在还有效。
+    var connected = channels.filter(function (c) {
+      return c.status === "connected" && channelStatus(c).staleDays === 0;
+    }).length;
+    var stale = channels.filter(function (c) { return channelStatus(c).staleDays >= 1; }).length;
     var deltas = rows.filter(function (r) { return r.impact && r.impact.comparable === true && typeof r.impact.delta_pp === "number"; })
       .map(function (r) { return r.impact.delta_pp; });
     var avgDelta = deltas.length ? deltas.reduce(function (a, b) { return a + b; }, 0) / deltas.length : null;
     $("stats").innerHTML =
       stat("发布记录", pubs.length, "真实发布 " + okCount + " 条" + (demoCount ? " · 演示 " + demoCount + " 条" : "")) +
-      stat("已连接渠道", connected + " / " + channels.length, "过期与未连接不能直接发帖") +
+      stat("已连接渠道", connected + " / " + channels.length,
+        "过期与未连接不能直接发帖" + (stale ? " · " + stale + " 个待复核" : "")) +
       stat("有发布记录的文章", rows.filter(function (r) { return (r.publications || []).length; }).length, "共 " + rows.length + " 篇文章") +
       stat("发布后平均提及率变化", avgDelta === null ? "—" : (avgDelta > 0 ? "+" : "") + avgDelta.toFixed(1) + "pp",
         deltas.length ? deltas.length + " 个可比窗口" : "暂无可比窗口");
@@ -205,6 +210,24 @@
     }).join("");
   }
 
+  // 「已连接」是上次检测时的结论，不是此刻的登录态。超过 24 小时没复核就显式提示，
+  // 别让同事点发布才发现登录态早过期（登录态有效期以平台为准，这里只提示复核）。
+  var STALE_CHECK_MS = 24 * 60 * 60 * 1000;
+  function staleDays(iso) {
+    if (!iso) return null;
+    var t = Date.parse(iso);
+    if (!isFinite(t)) return null;
+    var d = Math.floor((Date.now() - t) / STALE_CHECK_MS);
+    return d > 0 ? d : 0;
+  }
+  function channelStatus(c) {
+    var days = staleDays(c.last_checked_at);
+    if (c.status === "connected" && days !== null && days >= 1) {
+      return { cls: "warn", text: "待复核", staleDays: days };
+    }
+    return { cls: CH_TAG[c.status] || "", text: CH_TEXT[c.status] || c.status, staleDays: 0 };
+  }
+
   function renderChannels(channels) {
     $("chMeta").textContent = channels.length + " 个渠道";
     $("channels").innerHTML = '<div class="table-wrap"><table><thead><tr><th>渠道</th><th>状态</th>' +
@@ -217,8 +240,12 @@
         // 检测附注：有服务端原文就显示原文；没有就给状态对应的下一步动作。
         var note = c.last_check_note || CH_HINT[c.status] || "—";
         var checked = (c.last_checked_at || "").slice(0, 16).replace("T", " ") || "未检测";
+        var st = channelStatus(c);
+        if (st.staleDays >= 1) {
+          note = "检测于 " + st.staleDays + " 天前 · 登录态可能过期，建议重新检测";
+        }
         return "<tr><td>" + esc(c.platform_name) + "</td><td>" +
-          '<span class="tag ' + (CH_TAG[c.status] || "") + '">' + esc(CH_TEXT[c.status] || c.status) + "</span></td>" +
+          '<span class="tag ' + st.cls + '">' + esc(st.text) + "</span></td>" +
           "<td>" + esc(login) + "</td>" +
           '<td class="muted ch-note">' + esc(note) + "</td>" +
           '<td class="nowrap muted">' + esc(checked) + "</td></tr>";

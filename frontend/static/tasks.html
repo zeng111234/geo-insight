@@ -11,8 +11,10 @@
 <style>
   /* 看板：列数固定 7（待写/写作中/待审/发布中/观察中/受阻/已结案），
      窄屏横向滚动而不是挤成一列——列是状态，挤掉一列就等于藏了一个状态。 */
-  .kanban { display: grid; grid-template-columns: repeat(7, minmax(210px, 1fr)); gap: 12px; align-items: stretch; overflow-x: auto; padding-bottom: 4px; }
-  @media (max-width: 1180px) { .kanban { grid-template-columns: repeat(4, minmax(210px, 1fr)); } }
+  /* 7 列在常见 1680 宽屏下要放得下：210px×7 + 12px×6 = 1542px 超过内容区宽度，
+     第 7 列被截。压到 180px 刚好放下 7 列，窄屏才降级为横向滚动。 */
+  .kanban { display: grid; grid-template-columns: repeat(7, minmax(180px, 1fr)); gap: 10px; align-items: stretch; overflow-x: auto; padding-bottom: 4px; }
+  @media (max-width: 1180px) { .kanban { grid-template-columns: repeat(4, minmax(200px, 1fr)); } }
   @media (max-width: 760px) { .kanban { grid-template-columns: repeat(2, minmax(180px, 1fr)); } }
   .kcol { min-height: 140px; display: flex; flex-direction: column; }
   .kcol > .khead { display: flex; align-items: center; gap: 6px; padding: 10px 12px 8px; border-bottom: 1px solid var(--border); }

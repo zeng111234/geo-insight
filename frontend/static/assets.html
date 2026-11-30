@@ -84,7 +84,9 @@
 
       var b = plan.breakdown || {}, f = plan.failure || {};
       $("sampling").innerHTML = '<div class="cards">' +
-        '<div class="card"><div class="label">每日计划采样</div><div class="value">' + G.num(plan.daily_planned) + '</div><div class="sub">' + (plan.models || []).join(" / ") + "</div></div>" +
+        '<div class="card"><div class="label">每日计划采样</div><div class="value">' + G.num(plan.daily_planned) + '</div><div class="sub" title="(核心题数×核心次数 + 长尾题数×长尾次数) × 模型数">' +
+          (plan.models || []).length + " 个模型 × (" + G.num(b.core_questions) + "×" + G.num(plan.core_times) +
+          " + " + G.num(b.long_tail_questions) + "×" + G.num(plan.long_tail_times) + ")</div></div>" +
         '<div class="card"><div class="label">核心问题</div><div class="value">' + G.num(b.core_questions) + '</div><div class="sub">每题 ' + G.num(plan.core_times) + " 次/日</div></div>" +
         '<div class="card"><div class="label">长尾问题</div><div class="value">' + G.num(b.long_tail_questions) + '</div><div class="sub">每题 ' + G.num(plan.long_tail_times) + " 次/日</div></div>" +
         '<div class="card"><div class="label">采样失败率</div><div class="value">' + G.pct(f.rate) + '</div><div class="sub">' +

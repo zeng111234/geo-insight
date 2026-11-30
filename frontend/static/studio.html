@@ -1673,10 +1673,57 @@ async function linkTask(articleId) {
 // 诚实边界：失败就显式报错，绝不拿假内容糊弄；生成完也要人工核对再发布。
 // 两个入口共用：顶部「✦ AI 生成文章」一键生成（自动选第一个问题），
 // 以及新建面板里的「✦ AI 生成草稿」（可指定问题/补充素材/风格）。
+// 同问题已有几篇稿：AI 生成每次都围绕同一问题+同一骨架，连点会堆出一堆标题雷同的稿子。
+// 生成前先查一次，让用户知情决定要不要再来一篇（不阻断合理的多版需求）。
+async function existingDraftCount(questionId) {
+  if (!questionId) return 0;
+  try {
+    var d = await api("/trackers/" + TRACKER + "/articles");
+    return (d.items || []).filter(function (a) { return a.question_id === questionId; }).length;
+  } catch (e) { return 0; }  // 查重失败不该阻断生成，只是少了提示
+}
+
+// 重复生成的二次确认：不用阻塞式原生弹窗（项目约定，自动化会卡住）。
+// 第一次点生成 → 检测同问题已有多篇 → 按钮文案变「再点一次确认」，5 秒内再点才真生成。
+var dupArm = { key: "", until: 0 };
+function duplicateArmed(questionId) {
+  var now = Date.now();
+  return dupArm.key === questionId && now < dupArm.until;
+}
+function armDuplicate(questionId, count, btn, hint) {
+  dupArm = { key: questionId, until: Date.now() + 5000 };
+  if (!btn.dataset.baseLabel) btn.dataset.baseLabel = btn.textContent;
+  btn.textContent = "再点一次确认（已有 " + count + " 篇）";
+  btn.classList.add("warn");
+  // 顶部按钮没有 hint 容器，用 toast 给同样明确的提示（页面内提示，不阻塞）。
+  toast("同问题已有 " + count + " 篇草稿，5 秒内再点一次确认生成，或换个问题");
+  if (hint) hint.textContent = "同问题已有 " + count + " 篇草稿，5 秒内再点一次确认生成，或换个问题";
+  setTimeout(function () {
+    if (Date.now() >= dupArm.until) {
+      dupArm = { key: "", until: 0 };
+      btn.textContent = btn.dataset.baseLabel || "✦ AI 生成文章";
+      btn.classList.remove("warn");
+      if (hint && hint.textContent.indexOf("同问题已有") >= 0) hint.textContent = "";
+    }
+  }, 5100);
+}
+
 async function generateArticle(questionId, reference, btn, hint) {
+  // 先查重再禁用按钮：查重期间按钮还可用，用户能看清自己在点什么。
+  if (!duplicateArmed(questionId)) {
+    var prior = await existingDraftCount(questionId);
+    if (prior >= 2) {
+      armDuplicate(questionId, prior, btn, hint);
+      return;
+    }
+  }
+  dupArm = { key: "", until: 0 };
+  btn.classList.remove("warn");
   btn.disabled = true;
   if (hint) hint.textContent = "生成中…（真调 LLM，可能要几秒）";
-  const original = btn.textContent;
+  // 二次确认后 btn 文案已是「再点一次确认…」，不能用它当恢复值；用首次记录的 baseLabel。
+  if (!btn.dataset.baseLabel) btn.dataset.baseLabel = btn.textContent;
+  const original = btn.dataset.baseLabel;
   btn.textContent = "生成中…";
   try {
     const created = await api("/trackers/" + TRACKER + "/articles/generate", {
