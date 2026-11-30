@@ -25,6 +25,11 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+BACKEND = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BACKEND / "src"))
+from geo.console import use_utf8_console
+
+use_utf8_console()
 
 # 交换时原地保留的顶层项：数据、本地配置、开发态目录、交换工作目录本身。
 # 注意 backend/data 整个保留——updates/ 暂存区就在里面，交换期间它必须是稳定的。

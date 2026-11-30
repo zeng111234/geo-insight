@@ -35,6 +35,193 @@ ENDPOINT = "https://api.deepseek.com/anthropic/v1/messages"
 DEFAULT_MODEL = "deepseek-chat"  # 写作不用 flash 联网版；纯生成用 chat
 MAX_TOKENS = 3000
 
+# 风格模板：把「爆款」拆成可注入的结构骨架。
+#
+# 为什么需要：原来的 prompt 只有 5 条「不要做错」的硬性要求，没有任何「怎么写才
+# 有人读」的指令，模型只能写出四平八稳的行业说明文。这里把网文的通用结构套路
+# 显式写进 prompt——标题公式、开头钩子、段落节奏、收尾动作。
+#
+# 边界：只借鉴**结构与表达节奏**，不碰夸张承诺。「保证胜诉」「百分百」这类既是
+# 平台违规也是律师执业红线，仍由 RISK_WORDS 与 prompt 第 4 条拦住。爆款真正
+# 有效的从来不是吹牛，是「具体数字 + 具体处境 + 说中痛点」。
+STYLE_TEMPLATES: dict[str, dict[str, str]] = {
+    "myth_busting": {
+        "name": "破除误区",
+        "骨架": (
+            "开头直接点出「大多数人都以为 X」这个普遍误解（X 要是真有人信的，"
+            "不是编个稻草人）；\n"
+            "接着用一句话推翻：「实际上 Y」；\n"
+            "然后解释为什么 X 是错的——讲清背后的判断标准，这是全文最有价值的部分；\n"
+            "再给正确做法（3-4 条，每条一句话说清做什么）；\n"
+            "结尾提醒一个仍然要注意的边界，不要假装问题全解决了。"
+        ),
+        "开头钩子": "用一个反常识的判断开场，不要写「随着…的发展」这类背景铺垫。",
+    },
+    "case_story": {
+        "name": "案例拆解",
+        "骨架": (
+            "开头写一个具体处境：什么人、遇到什么、卡在哪一步。\n"
+            "**必须是素材里真实存在的案例或客户档案，没有就不许编——这种情况改用清单体。**\n"
+            "然后拆开讲：这个处境下通常有几种选择，各自的代价是什么；\n"
+            "接着讲实际怎么做（按顺序的步骤，标出哪一步最容易出错）；\n"
+            "结尾说清这个方案的适用边界：什么情况下不适用。"
+        ),
+        "开头钩子": "用一句具体到细节的处境描写开场，让人对号入座。",
+    },
+    "checklist": {
+        "name": "清单体",
+        "骨架": (
+            "开头 2-3 句直接给结论，不铺垫；\n"
+            "然后列 4-6 条可执行动作，每条用「**动作名**：一句话解释」的形式；\n"
+            "每条后面可以补一句最常见的坑；\n"
+            "结尾用一句话收束，不要重复罗列。"
+        ),
+        "开头钩子": "第一句就是结论，让人三秒内知道这篇能解决什么。",
+    },
+    "qa_deep": {
+        "name": "深答",
+        "骨架": (
+            "开头用一段话直接回答标题里的问题（先给答案，后给理由）；\n"
+            "然后分 2-3 层展开：每层是一个独立的小标题，讲一个侧面；\n"
+            "中间穿插一个反例或例外情况，说明结论不是绝对的；\n"
+            "结尾一句话总结，可执行。"
+        ),
+        "开头钩子": "第一段就把答案说完，后面全是支撑。",
+    },
+    "price_guide": {
+        "name": "费用透明",
+        "骨架": (
+            "开头先给一个可参考的区间或计价方式，让读者立刻有锚点（"
+            "数字只能来自素材；素材里没有区间就写清「取决于哪几个因素」，不要编数字）；\n"
+            "然后拆开讲费用由哪几部分构成：每一部分对应什么工作、为什么会有浮动；\n"
+            "接着讲影响价格的三个关键因素，每个因素说清「什么情况下更贵」；\n"
+            "再提醒两个常见的报价陷阱（低价引流后加项、把必做项拆成单独收费）；\n"
+            "结尾给一句可执行的判断方法：问哪三个问题就能比出真实总价。"
+        ),
+        "开头钩子": "第一句就给锚点或直接点明「价格差在哪」，不要写「很多人关心价格」这种空话。",
+    },
+    "comparison": {
+        "name": "选型对比",
+        "骨架": (
+            "开头直接说清「比什么才有意义」——先把评价维度定下来（3-4 个维度），"
+            "不要一上来就列谁好谁坏；\n"
+            "然后逐个维度展开：每个维度说明怎么看、什么情况下这个维度更重要；\n"
+            "接着给取舍：不同需求下该优先看哪个维度，"
+            "**明确说明没有普适的最优解，只有适配你处境的解**；\n"
+            "再点出一个最常见的误判（比如把规模当能力、把名气当匹配度）；\n"
+            "结尾给一句可操作的结论：带着哪几个问题去比较，能快速筛掉不合适的。"
+        ),
+        "开头钩子": "第一句就把「怎么比」摆出来，而不是急着给排名。",
+    },
+    "howto": {
+        "name": "流程步骤",
+        "骨架": (
+            "开头一句话说清这件事总共分几步、大概要多久（时长只能来自素材，没有就不写具体天数）；\n"
+            "然后按时间顺序展开每一步：这一步做什么、需要准备什么、卡住会怎样；\n"
+            "每一步后面标出这一步最容易出错的地方（这是全文最值钱的部分）；\n"
+            "中间说明哪些步骤可以并行、哪些必须等前一步完成；\n"
+            "结尾提醒时间节点或时效风险，说清「拖久了会怎样」。"
+        ),
+        "开头钩子": "第一句给出全程概览（几步、多久），让人知道要花多少精力。",
+    },
+    "risk_judge": {
+        "name": "风险判断",
+        "骨架": (
+            "开头先给结论倾向：在什么条件下可能性高、什么条件下低。"
+            "**不要给百分比，也不要说「一定能」或「一定不能」**；\n"
+            "然后列出决定结果的关键因素，每个因素说清它往哪个方向影响；\n"
+            "接着讲清楚判断依据从哪来（法律条文、认定标准、过往处理惯例），"
+            "素材里没有依据的部分要明说「这一点需要个案评估」；\n"
+            "再给一个反例：看起来相似但结果不同的情形，说明差异出在哪；\n"
+            "结尾给可执行的下一步：现在该做什么准备，以及什么信号出现时该找专业人士介入。"
+        ),
+        "开头钩子": "第一句给条件化的结论（分情况说），不要用「视情况而定」敷衍。",
+    },
+}
+
+DEFAULT_STYLE = "qa_deep"
+
+# 问题意图识别：按问题文本里的信号词判断该用哪个骨架。
+#
+# 为什么要自动匹配：12 个问题手选 12 次风格既慢又容易选错（选错就文不对题）。
+# 规则表按「先具体后笼统」排列，命中即停——价格/对比/判断这类强信号优先，
+# 流程词其次，都不命中才回落到深答。
+#
+# 只做规则匹配，不调 LLM：零成本、可预测、可测试。
+INTENT_RULES: list[tuple[str, tuple[str, ...]]] = [
+    # 价格类：问钱、问费用、问收费
+    ("price_guide", (
+        "多少钱", "费用", "收费", "价格", "花多少", "贵不贵", "贵吗", "报价", "计费",
+        "性价比", "多贵", "贵不", "价目",
+    )),
+    # 对比类：问谁好、问排名、问怎么选、问推荐
+    ("comparison", (
+        "哪个好", "哪家好", "哪个更", "最专业", "排名", "前十", "哪家靠谱", "怎么选",
+        "如何选择", "哪一家", "推荐哪", "对比", "区别",
+        # 「推荐」类问题本质是让人在几个选项里挑，对比骨架最贴切：
+        # 先定维度再给取舍，比深答更能承接「找谁做」的意图。
+        "推荐", "找哪", "哪家",
+    )),
+    # 判断类：问可能性、问能不能、问后果
+    ("risk_judge", (
+        "可能性", "能不能", "会不会", "是否", "大吗", "严重吗", "有风险", "后果",
+        "几率", "概率", "可以吗", "算不算",
+    )),
+    # 流程类：问怎么办、问步骤
+    ("howto", (
+        "怎么找", "如何找", "怎么办", "流程", "步骤", "需要什么", "要准备", "多久",
+        "怎么申请", "如何申请", "怎么处理",
+    )),
+]
+
+
+def detect_style(question_text: str) -> str:
+    """按问题文本推断该用哪种写作骨架。
+
+    返回 STYLE_TEMPLATES 里的 key。识别不出就回落到 DEFAULT_STYLE——
+    宁可给一个通用骨架，也不要因为匹配不上就拒绝生成。
+
+    优先级：价格 > 对比 > 判断 > 流程。理由是同一条问题里「多少钱」这类
+    信号最具体，而「怎么选」有时是问价钱的委婉说法（如「XX 怎么选，贵吗」），
+    所以价格规则排在对比之前。
+    """
+    text = (question_text or "").strip()
+    if not text:
+        return DEFAULT_STYLE
+    for style_key, signals in INTENT_RULES:
+        if any(sig in text for sig in signals):
+            return style_key
+    return DEFAULT_STYLE
+
+
+def _style_block(style_key: str) -> str:
+    """取风格模板的 prompt 片段。未知 key 回落到默认风格，不报错。"""
+    tpl = STYLE_TEMPLATES.get(style_key) or STYLE_TEMPLATES[DEFAULT_STYLE]
+    return (
+        f"\n写作风格：{tpl['name']}\n"
+        f"结构骨架（按这个顺序组织，但不要写出「第一段」「骨架」这类元描述）：\n{tpl['骨架']}\n"
+        f"开头要求：{tpl['开头钩子']}"
+    )
+
+
+# 排版规范：正文允许 markdown（编辑器有预览栏），但要克制。
+# 爆款的结构感来自「小标题 + 短段 + 清单」，不是堆标记。
+FORMAT_RULES = (
+    "\n排版要求（正文用 markdown，编辑器会渲染预览）：\n"
+    "- 用 ## 做小标题，全文 2-4 个，不要更多；\n"
+    "- 段落短，一段最多 3 句，手机上一屏能读完；\n"
+    "- 清单用 - 开头；需要强调用 **加粗**，每段最多一处；\n"
+    "- 不要用一级标题 #，不要用表格，不要用代码块。"
+)
+
+# 标题公式：爆款标题靠「具体」而不是「夸张」。
+TITLE_RULES = (
+    "\n标题要求：给出 5 个候选，按吸引力从高到低排列。\n"
+    "每个标题必须满足：含具体数字或具体处境；不超过 24 个字；不用感叹号；\n"
+    "不用「震惊」「必看」「干货」这类烂大街的词；不作任何结果承诺。\n"
+    "5 个标题要覆盖不同角度，不要只是换词。"
+)
+
 
 class AssistantError(Exception):
     def __init__(self, code: str, message: str):
@@ -54,19 +241,23 @@ def _build_prompt(material: dict) -> str:
     question = (material.get("question_text") or "").strip()
     citations = material.get("citations") or []
     reference = (material.get("reference") or "").strip()
+    style_key = str(material.get("style_key") or DEFAULT_STYLE)
 
     lines = [
         "你是 GEO 内容编辑。请基于下面给出的素材写一篇中文短文，供人工审核后使用。",
+        "目标：写成有人愿意从头读到尾的文章，而不是产品说明或行业通稿。",
         "硬性要求：",
         "1. 只使用提供的素材；素材里没有的事实不要编，宁可少写。",
         "2. 自然包含给出的关键词，但不要堆砌。",
         "3. 引用到的每条素材要在 facts 里给出 source_ref（原文 URL 或「人工参考」）。",
         "4. 不要出现「保证」「全网最便宜」「100%」等绝对化或承诺性表述。",
         "5. 严格只返回 JSON，格式：",
-        '   {"title":"...","body":"...","facts":[{"claim":"...","source_ref":"..."}]}',
-        "   body 用换行分段；不要输出 JSON 以外的任何文字、不要用代码围栏。",
-        "   body 必须是纯文本：不要用 # 标题、**加粗**、- 列表等任何 markdown 标记，",
-        "   正文编辑器是纯文本框，markdown 符号会原样显示成乱码般的符号。",
+        '   {"titles":["...","..."],"body":"...","facts":[{"claim":"...","source_ref":"..."}]}',
+        "   titles 是 5 个候选标题的数组，body 用换行分段；",
+        "   不要输出 JSON 以外的任何文字、不要用代码围栏。",
+        _style_block(style_key),
+        FORMAT_RULES,
+        TITLE_RULES,
         f"\n品牌：{brand}",
     ]
     if question:
@@ -99,43 +290,48 @@ def _build_prompt(material: dict) -> str:
     if reference:
         lines.append("\n人工提供的参考要点（可改写，但不要照抄整段）：")
         lines.append(reference[:2000])
-    if not citations and not reference:
+    # 已人工确认的事实：可以直接采用，source_ref 沿用原来源。
+    # 这与「客户档案」不同——那些是客户自述待核实，这些已经人工核过。
+    confirmed = material.get("confirmed_facts") or []
+    if confirmed:
+        lines.append("\n本品牌已人工确认的事实（可直接采用，source_ref 用括号里的来源）：")
+        for f in confirmed[:20]:
+            src = f.get("source_ref") or "人工核实"
+            lines.append(f"- {f['claim']}（来源：{src}）")
+    if not citations and not reference and not confirmed:
         lines.append("\n注意：没有可引用信源，请写一篇不依赖外部事实的通用说明，facts 可为空数组。")
     return "\n".join(lines)
 
 
-def strip_markdown(text: str) -> str:
-    """把正文里的 markdown 标记转成纯文本，供 textarea 编辑器直接显示。
+def normalize_markdown(text: str) -> str:
+    """规整正文里的 markdown：保留结构标记，只清掉会造成破坏的部分。
 
-    用户反馈：AI 草稿正文偶尔带 #/**/- 等 markdown 符号，但内容工作室的正文区是
-    textarea（纯文本），这些符号会原样显示、很难看。prompt 虽要求「不要 markdown」，
-    但模型偶发不听话，所以存储端再兜底清洗一层（生成端 prompt 也同步加强）。
+    历史背景：正文区曾经是纯 textarea，所以旧实现 strip_markdown 会把 #/**/- 全部
+    剥成纯文本。现在编辑器改成「编辑 / 预览」双栏、预览走公共 renderMd，markdown
+    变成结构感的来源，不能再剥——否则小标题、加粗、清单全没了。
 
-    只去标记、不改语义：保留标题文字、列表项文字、加粗/行内码的内容本身。
-    保守处理，避免误伤正文里正常的中文标点或 URL。
+    保留：## 小标题、**加粗**、- 清单、> 引用、有序列表、行内码。
+    清理：代码围栏（正文不需要代码块，渲染出来是黑框很难看）、一级标题 #（
+    在正文里语义过重，降级成二级）、以及围栏语言标记。
+
+    保守处理，不改正文语义，也不误伤中文标点与 URL。
     """
     if not text:
         return text
     s = text.replace("\r\n", "\n")
-    # 代码围栏行（```lang / ```）连同换行一起去掉，不碰围栏内的文字。
+    # 代码围栏：连同语言标记一起去掉，保留围栏内的文字（正文不该有代码块）。
     s = re.sub(r"^\s*```[^\n]*\n?", "", s, flags=re.MULTILINE)
-    # 加粗/斜体包裹：**x** / __x__ -> x；单个 * 斜体不动（避免误伤乘号/强调边界）。
-    s = re.sub(r"\*\*(.+?)\*\*", r"\1", s)
-    s = re.sub(r"__(.+?)__", r"\1", s)
-    # 行内码：`x` -> x
-    s = re.sub(r"`([^`]+)`", r"\1", s)
-    out = []
-    for line in s.split("\n"):
-        # 标题：# ~ ###### 后跟空格 -> 去井号保留文字
-        line = re.sub(r"^\s{0,3}#{1,6}\s+", "", line)
-        # 无序列表：- / * / + 后跟空格 -> 中文圆点（纯文本下仍是清晰列表）
-        line = re.sub(r"^\s*[-*+]\s+", "• ", line)
-        out.append(line)
-    return "\n".join(out).strip()
+    # 一级标题降级为二级：正文里 # 视觉过重，且页面已有 h1 文章标题。
+    s = re.sub(r"^\s{0,3}#\s+", "## ", s, flags=re.MULTILINE)
+    return s.strip()
 
 
 def _extract_json(text: str) -> dict:
-    """从模型文本里取 JSON 对象。容忍外层代码围栏，不许缺字段。"""
+    """从模型文本里取 JSON 对象。容忍外层代码围栏，不许缺字段。
+
+    标题返回 titles 数组（爆款七成靠标题，只给一个就没得选）；模型若仍返回单个
+    title 也能接住，退化成只有一项的候选列表。
+    """
     cleaned = text.strip()
     if cleaned.startswith("```"):
         cleaned = cleaned.split("```", 2)[1]
@@ -148,11 +344,27 @@ def _extract_json(text: str) -> dict:
         data = json.loads(cleaned[start:end + 1])
     except ValueError as exc:
         raise AssistantError("BAD_DRAFT", f"模型返回的 JSON 解析失败：{exc}") from exc
-    title = str(data.get("title") or "").strip()
-    # 正文是纯文本编辑器展示，模型偶发输出的 markdown 标记在这里兜底清洗。
-    body = strip_markdown(str(data.get("body") or "").strip())
-    if not title or not body:
-        raise AssistantError("BAD_DRAFT", "模型返回的草稿缺 title 或 body")
+
+    titles = []
+    raw_titles = data.get("titles")
+    if isinstance(raw_titles, list):
+        for t in raw_titles:
+            t = str(t or "").strip()
+            if t and t not in titles:
+                titles.append(t[:200])
+    # 兼容只回单个 title 的情况：不因为少了数组就判定失败。
+    if not titles:
+        single = str(data.get("title") or "").strip()
+        if single:
+            titles = [single[:200]]
+    if not titles:
+        raise AssistantError("BAD_DRAFT", "模型返回的草稿缺标题")
+
+    # 正文走 markdown 预览，只清围栏、降级一级标题，结构标记保留。
+    body = normalize_markdown(str(data.get("body") or "").strip())
+    if not body:
+        raise AssistantError("BAD_DRAFT", "模型返回的草稿缺 body")
+
     facts = []
     for item in (data.get("facts") or []) if isinstance(data.get("facts"), list) else []:
         if not isinstance(item, dict):
@@ -164,7 +376,7 @@ def _extract_json(text: str) -> dict:
             "claim": claim,
             "source_ref": str(item.get("source_ref") or "").strip() or None,
         })
-    return {"title": title[:200], "body": body, "facts": facts}
+    return {"title": titles[0], "titles": titles, "body": body, "facts": facts}
 
 
 def _parse_message(body: dict) -> str:
@@ -281,6 +493,39 @@ def client_profile_from_settings(settings_raw: str | None) -> dict:
     return profile
 
 
+def _parse_keywords(raw) -> list[str]:
+    """把 tracker.keywords 解析成干净的词列表。
+
+    库里这个字段有两种存法：逗号分隔的纯文本，和 JSON 数组字符串
+    （`["律所","律师"]`）。旧实现只按逗号切，遇到 JSON 就切出
+    `["律所"` 这种带方括号引号的碎片，喂给模型的是畸形字符串。
+
+    两种都兼容：先试 JSON 数组，失败再按逗号切，最后清掉残留的引号/括号。
+    """
+    if not raw:
+        return []
+    text = str(raw).strip()
+    if not text:
+        return []
+    items: list[str] = []
+    if text.startswith("[") and text.endswith("]"):
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, list):
+                items = [str(x) for x in parsed]
+        except ValueError:
+            items = []
+    if not items:
+        items = text.split(",")
+    out: list[str] = []
+    for it in items:
+        # 兜底清掉 JSON 残留符号与引号，避免畸形碎片流进 prompt。
+        k = str(it).strip().strip('[]"\'').strip()
+        if k and k not in out:
+            out.append(k)
+    return out
+
+
 def collect_material(
     conn: sqlite3.Connection,
     tracker_id: str,
@@ -288,21 +533,24 @@ def collect_material(
     *,
     question_id: str | None = None,
     reference: str = "",
+    style_key: str = DEFAULT_STYLE,
     citation_limit: int = 12,
+    require_question: bool = True,
 ) -> dict:
     """从库里已有的真实数据收集写作素材，不臆造、不抓取外部正文。
 
     引用只取「答案里真实引用过的」citation（按 URL 去重），并带上标题与域名，
     供模型写进 facts.source_ref；人工参考是用户自己贴的，标注为「人工参考」。
+
+    require_question=True（默认）：这是写稿路径，必须有明确的问题——
+    没有问题的文章既写不准也无法归因。
+    require_question=False：给 AI 助手这类「只读数据回答问题」的调用方用，
+    它们只要品牌名和关键词，不需要写文章。
     """
     tracker = repo.get_tracker(conn, tracker_id, tenant_id)
     if not tracker:
         raise AssistantError("NOT_FOUND", "监控对象不存在")
-    keywords: list[str] = []
-    for raw in (tracker.get("keywords") or "").split(","):
-        k = raw.strip()
-        if k:
-            keywords.append(k)
+    keywords: list[str] = _parse_keywords(tracker.get("keywords"))
     question_text = ""
     if question_id:
         # 必须在调 LLM 之前校验归属：否则问题不属于本对象时，钱花完了
@@ -317,6 +565,24 @@ def collect_material(
         if not row:
             raise AssistantError("NOT_FOUND", "问题不存在或不属于当前监控对象的生效问题集")
         question_text = row["text"]
+    else:
+        # 没指定问题就等于没说要写什么。旧实现会静默继续，模型只能看着品牌名
+        # 和关键词瞎猜——写出来的文章跟任何问题都对不上，发布后也无法归因。
+        # 与其产出一篇没法用的稿子，不如在花钱之前明确拒绝并告诉用户怎么做。
+        # AI 助手只读数据、不写稿，用 require_question=False 跳过这项校验。
+        if require_question:
+            raise AssistantError(
+                "QUESTION_REQUIRED",
+                "请先选择「关联问题」：文章围绕该问题写作，也是发布后归因的依据。"
+                "在新建面板的「关联问题」下拉里选一个（共 12 个可选）。",
+            )
+
+    # style_key 传 "auto" 或留空时，按问题文本自动匹配骨架。
+    # 显式指定具体风格则以用户选择为准——自动匹配只是省事的默认值，不覆盖人的判断。
+    style_source = "explicit"
+    if not style_key or style_key == "auto":
+        style_key = detect_style(question_text)
+        style_source = "auto"
 
     seen, citations = set(), []
     rows = conn.execute(
@@ -346,9 +612,47 @@ def collect_material(
         "question_text": question_text,
         "citations": citations,
         "reference": reference,
+        "style_key": style_key,
+        "style_source": style_source,  # auto = 按问题文本匹配，explicit = 用户手选
         # 客户在系统台账里登记的自述资料（SOP 第二步的知识库投喂）
         "client_profile": client_profile_from_settings(tracker.get("settings")),
+        # 该客户下其他文章里「已人工确认」的事实：写稿时可直接采用。
+        # 只取 confirmed——pending 没核实过、rejected 已知不实，都不能喂给模型。
+        "confirmed_facts": _confirmed_facts(conn, tracker_id, tenant_id),
     }
+
+
+def _confirmed_facts(
+    conn: sqlite3.Connection, tracker_id: str, tenant_id: str, limit: int = 20
+) -> list[dict]:
+    """取该客户下其他文章里已确认的事实，供写稿时复用。
+
+    为什么需要：事实核实原来只影响「这篇稿子的核对清单」，对下一篇文章毫无帮助——
+    每次都从零开始，AI 也不知道哪些内容已经被人工确认过。
+    把 confirmed 的事实喂进 prompt，能让后续稿子少编、且沿用已有口径。
+
+    只取 confirmed：pending 未核实、rejected 已知不实，都不能当作写作依据。
+    按最近更新排序取前 limit 条，避免 prompt 无限膨胀。
+    """
+    rows = conn.execute(
+        """SELECT f.claim, f.source_ref
+           FROM article_fact f
+           JOIN article a ON a.id = f.article_id
+           WHERE a.tracker_id = ? AND a.tenant_id = ?
+             AND f.verdict = 'confirmed'
+             AND f.claim IS NOT NULL AND f.claim != ''
+           ORDER BY a.updated_at DESC
+           LIMIT ?""",
+        (tracker_id, tenant_id, limit),
+    ).fetchall()
+    out, seen = [], set()
+    for r in rows:
+        claim = (r["claim"] or "").strip()
+        if not claim or claim in seen:
+            continue
+        seen.add(claim)
+        out.append({"claim": claim, "source_ref": r["source_ref"] or ""})
+    return out
 
 
 def generate_draft(
@@ -358,15 +662,23 @@ def generate_draft(
     *,
     question_id: str | None = None,
     reference: str = "",
+    style_key: str = "auto",
     api_key: str | None = None,
     transport: Transport | None = None,
 ) -> dict:
     """收集素材 → 真调 LLM → 草稿/事实/阶段一次落库。
 
     调用失败抛 AssistantError，调用方回滚事务，不留「有稿无阶段」的中间态。
+    style_key 默认 "auto"：按问题文本自动匹配骨架（价格/对比/判断/流程/深答…）；
+    传具体 key 则以用户选择为准。
     """
-    material = collect_material(conn, tracker_id, tenant_id, question_id=question_id, reference=reference)
+    material = collect_material(
+        conn, tracker_id, tenant_id,
+        question_id=question_id, reference=reference, style_key=style_key,
+    )
     generated = generate(material, api_key=api_key, transport=transport)
+    # 自动匹配后真正生效的风格以 collect_material 的结果为准。
+    style_key = material["style_key"]
 
     article = content_service.create_article(
         conn,
@@ -376,8 +688,10 @@ def generate_draft(
             "title": generated["title"],
             "body": generated["body"],
             "question_id": question_id,
-            "template_key": "ai_draft",
+            "template_key": style_key if style_key in STYLE_TEMPLATES else DEFAULT_STYLE,
             "goal": "AI 生成待人工审核",
+            # 来源标 ai：任务页据此区分「AI 生成」与「手写」，两者可信度不同
+            "origin": "ai",
         },
     )
     now = datetime.now().astimezone().isoformat(timespec="seconds")
@@ -398,5 +712,11 @@ def generate_draft(
         "token_out": generated["token_out"],
         "raw_uri": generated["raw_uri"],
         "fact_count": len(generated["facts"]),
+        # 标题候选：落库用的是第一个，其余留给前端让人换。
+        "title_candidates": generated.get("titles") or [article["title"]],
+        # 风格信息：自动匹配时前端要能告诉用户「为什么用这个骨架」
+        "style_key": style_key,
+        "style_name": (STYLE_TEMPLATES.get(style_key) or {}).get("name", ""),
+        "style_source": material.get("style_source", "explicit"),
         "source": "ai_generated_pending_review",
     }

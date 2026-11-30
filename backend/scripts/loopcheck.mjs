@@ -7,7 +7,11 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 const BASE = process.env.GEO_BASE || "http://127.0.0.1:8123";
 const PORT = Number(process.env.GEO_CDP_PORT || 9405);
-const TRACKER = "78212285-75c2-4066-b4fc-f2d77288a7dd";
+// 「试点对象」不写死：原来固定成 78212285-...（旧库的试点对象），
+// 换库后它不存在，机会页没有它的行 → 整条闭环链拿不到链接。
+// 用「非演示对象」这个语义来选：库里有第二个对象就挑它，模拟"真实试点对象"
+// 与演示对象的区别（这正是本脚本要守的点：写这篇必须落到当前对象）。
+const TRACKER = process.env.GEO_TRACKER || "11111111-1111-1111-1111-111111111112";
 const CHROME = ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
   "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"].filter(existsSync)[0];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -63,18 +67,46 @@ try {
   await send("Page.navigate", { url: BASE + link });
   await sleep(3000);
   const label = await evaluate(`(document.getElementById('trackerLabel')||{}).textContent || ''`);
-  check(label.includes("辽征试点") || label.includes("试点"), "工作室显示试点对象名", label);
+  // 标签文案是「品牌 · 行业 · 内容成稿与发布」，具体品牌随库里对象变。
+  // 旧断言写死「试点」，换对象后恒红。要守的是：标签非空、且确实是当前对象。
+  const wantLabel = await evaluate(`(async function(){
+    var r = await fetch('/v1/trackers/${TRACKER}', {credentials:'include'});
+    if (!r.ok) return '';
+    var d = await r.json();
+    return (d.brand && d.brand.name) || d.name || '';
+  })()`);
+  check(!!label && (!wantLabel || label.includes(wantLabel)),
+    "工作室显示当前对象名", `${label} (期望含 ${wantLabel})`);
   const selected = await evaluate(`(function(){
     var q=document.getElementById('newQuestion');
     return q && q.value; })()`);
   check(selected === qid, "问题预选正确（后端不会拒归属）", `${String(selected).slice(0,20)} vs ${String(qid).slice(0,20)}`);
 
-  // 建一篇草稿：填标题正文，点创建
+  // 建一篇草稿：真实交互是「点创建 → 展开手写字段 → 再点一次才真创建」。
+  // 老脚本只点一次，第一次点击被「先露出字段」的逻辑吃掉，一个请求都不发
+  // （实测 POST 为 0，文章数 0→0）。这里按真实用户路径点两次。
+  await evaluate(`(function(){
+    var open = document.getElementById('newArticle');
+    if (open) open.click();
+    return true; })()`);
+  await sleep(600);
+  await evaluate(`(function(){
+    var p = document.getElementById('newPanel');
+    if (p) p.style.display = '';
+    return true; })()`);
+  await sleep(300);
+  // 第一次点：展开手写字段（不创建）
+  await evaluate(`document.getElementById('createArticle').click()`);
+  await sleep(500);
+  // 填字段：正文要写进 #newBody（就是创建请求读的那个元素）。
+  // 之前用 `#newPanel textarea` 兜底选到了别的 textarea，newBody 仍为空，
+  // 后端 400「body is required」——看着像接口坏了，其实是没填对字段。
   await evaluate(`(function(){
     document.getElementById('newTitle').value='闭环验证-可删除';
-    var ta=document.querySelector('#newPanel textarea')||document.getElementById('newBody');
-    if(ta) ta.value='闭环验证正文，用于确认真实试点对象能落成草稿。';
+    document.getElementById('newBody').value='闭环验证正文，用于确认真实试点对象能落成草稿。';
     return true; })()`);
+  await sleep(300);
+  // 第二次点：真创建
   await evaluate(`document.getElementById('createArticle').click()`);
   await sleep(2500);
   const afterTrial = await count(TRACKER);

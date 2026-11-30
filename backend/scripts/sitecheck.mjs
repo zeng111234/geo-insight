@@ -4,7 +4,10 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 const BASE = process.env.GEO_BASE || "http://127.0.0.1:8148";
-const TRACKER = process.env.GEO_TRACKER || "d3aae9ce-cb61-468a-9ab2-51d2f4d28bf1";
+// 默认对象回退到演示对象 11111111-...：原来写死 d3aae9ce-... 是旧演示库的 id，
+// 在真实库/新 seed 库里都不存在，脚本会连锁报一串 HTTP 404（看着像接口坏了）。
+// 要测别的对象就显式传 GEO_TRACKER=<id>。
+const TRACKER = process.env.GEO_TRACKER || "11111111-1111-1111-1111-111111111111";
 const CHROME = ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"].filter(existsSync)[0];
 const PORT = Number(process.env.GEO_CDP_PORT || 9457);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -27,9 +30,38 @@ try {
   check(path.startsWith("/site/"), "落地页公开打开（未跳登录）", path);
   const body = await ev("document.getElementById('card').innerText");
   check(!/加载中/.test(body), "数据已渲染", body.slice(0, 40));
-  check(/020-88886666/.test(body), "真实登记的电话已展示", "020-88886666");
-  check(/huice\.example\.com/.test(body), "真实登记的官网已展示", "huice.example.com");
-  check(/惠策/.test(body), "真实品牌名已展示");
+
+  // 期望值不写死：原来固定成「惠策 / 020-88886666 / huice.example.com」，
+  // 那是旧演示库的台账内容，换库后恒红（看着像落地页没渲染）。
+  // 改成从公开接口读**这个对象实际登记的**值，再断言页面上确实显示了它们。
+  const expect = await ev(`(async function(){
+    var r = await fetch('/site/${TRACKER}/data');
+    if (!r.ok) return null;
+    var d = await r.json();
+    var s = d.settings || d;
+    return {
+      brand: (d.brand_name || d.name || (s.basic && s.basic.brand) || ''),
+      phone: (s.table1 && (s.table1.phone || s.table1.tel)) || s.phone || '',
+      site: (s.table1 && (s.table1.website || s.table1.site)) || s.website || '',
+    };
+  })()`);
+  check(!!expect, "读到该对象的登记资料");
+  if (expect) {
+    if (expect.phone) {
+      check(body.includes(expect.phone), "登记的电话已展示", expect.phone);
+    } else {
+      console.log("SKIP  该对象未登记电话（页面应显示「待补充」）");
+    }
+    if (expect.site) {
+      check(body.includes(expect.site.replace(/^https?:\/\//, "")),
+        "登记的官网已展示", expect.site);
+    } else {
+      console.log("SKIP  该对象未登记官网（页面应显示「待补充」）");
+    }
+    if (expect.brand) {
+      check(body.includes(expect.brand), "品牌名已展示", expect.brand.slice(0, 20));
+    }
+  }
   check(/待补充/.test(body), "未登记字段标「待补充」而非空白");
   const passed = results.filter(Boolean).length;
   console.log(`\n${passed}/${results.length} checks passed`);

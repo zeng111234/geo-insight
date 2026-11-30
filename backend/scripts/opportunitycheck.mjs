@@ -6,9 +6,14 @@
 // 用法：node backend/scripts/opportunitycheck.mjs [BASE]
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-const BASE = process.argv[2] || "http://127.0.0.1:8123";
+// 端口优先级：命令行参数 > GEO_BASE > 默认 8123。
+// 原来只认 argv[2]，不读 GEO_BASE——批量跑脚本时它静默打回 8123，
+// 对着另一个库报「机会列表加载 cards=0」，看起来像接口坏了。
+const BASE = process.argv[2] || process.env.GEO_BASE || "http://127.0.0.1:8123";
 const PORT = 9497;
-const TRACKER = process.env.TRACKER_ID || "c5baa6a5-c09a-4fe0-b14d-02241d79be5a"; // 勋证
+// TRACKER 不写死：c5baa6a5 是旧演示库的「勋证」对象，换库后不存在，
+// 接口返回空 items → 一串断言全红。默认用演示对象，可用 TRACKER_ID 覆盖。
+const TRACKER = process.env.TRACKER_ID || "11111111-1111-1111-1111-111111111111";
 const CHROME = ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
   "/usr/bin/google-chrome", "/usr/bin/chromium"].filter(existsSync)[0];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

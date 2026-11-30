@@ -4,7 +4,8 @@
 // 用法：node backend/scripts/passwordcheck.mjs [BASE]
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-const BASE = process.argv[2] || "http://127.0.0.1:8123";
+// 端口优先级：命令行参数 > GEO_BASE > 默认 8123（统一约定，批量跑脚本靠它）。
+const BASE = process.argv[2] || process.env.GEO_BASE || "http://127.0.0.1:8123";
 const PORT = 9521;
 const CHROME = ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
   "/usr/bin/google-chrome", "/usr/bin/chromium"].filter(existsSync)[0];
@@ -46,6 +47,17 @@ async function changeViaApi(current, next) {
 }
 async function login(password) {
   await send("Page.navigate", { url: BASE + "/login" }); await sleep(1800);
+  // 前置检查：改密码流程必须走登录页，要求实例**开着鉴权**。
+  // 免鉴权实例下 /login 会 302 回首页，页面上没有表单，
+  // 直接 querySelector(...).value 会抛 TypeError——那不是改密坏了，是跑错实例。
+  const hasForm = await ev(`!!document.querySelector('input[name=email]')`);
+  if (!hasForm) {
+    console.log("SKIP  需要开鉴权的实例才有登录表单；当前 /login 没有 input[name=email]。");
+    console.log("      跑法：GEO_AUTH_REQUIRED=1 python backend/run.py --no-browser");
+    const skip = new Error("SKIP: 实例未开鉴权");
+    skip.skip = true;
+    throw skip;
+  }
   await ev(`(function(){
     document.querySelector('input[name=email]').value='admin';
     document.querySelector('input[name=password]').value=${JSON.stringify(password)};
@@ -126,7 +138,10 @@ try {
   check(jsErrors.length === 0, "无 JS 异常", jsErrors.slice(0, 2).join(" | "));
   console.log(`\n${pass}/${pass + fail} PASSED`);
   if (fail) process.exitCode = 1;
-} catch (e) { console.error("ERR " + String(e.message).split("\n")[0]); process.exitCode = 1; }
+} catch (e) {
+  if (e.skip) { process.exitCode = 2; }
+  else { console.error("ERR " + String(e.message).split("\n")[0]); process.exitCode = 1; }
+}
 finally {
   // 无论断言如何，不能把演示环境密码留在临时值上。
   if (changed && !restored) {

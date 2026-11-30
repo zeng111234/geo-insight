@@ -36,10 +36,13 @@ sys.path.insert(0, str(BACKEND / "src"))
 # 与 run.py 一致：库文件以 backend/ 为基准，避免在项目根目录又生成一个 geo.db
 os.chdir(BACKEND)
 
+from geo.console import use_utf8_console  # noqa: E402
 from geo import db  # noqa: E402
 from geo.repositories import import_repository as repo  # noqa: E402
 from geo.services import import_service  # noqa: E402
 from geo.settings import settings  # noqa: E402
+
+use_utf8_console()
 
 BATCH_STATUS = {
     "running": "进行中",

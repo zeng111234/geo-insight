@@ -32,6 +32,9 @@ from pathlib import Path
 BACKEND = Path(__file__).resolve().parents[1]
 ROOT = BACKEND.parent
 sys.path.insert(0, str(BACKEND / "src"))
+from geo.console import use_utf8_console
+
+use_utf8_console()
 
 # 首启后必须能打开的页面（对应侧栏 5 组 12 项 + 首页）。
 # 带参数的页面（报告详情/答案详情）靠列表接口拿到 id 再验，见下方。

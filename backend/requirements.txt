@@ -1,2 +1,4 @@
 starlette>=0.40
 uvicorn>=0.32
+# 文章配图上传的表单解析（starlette 的 multipart 解析靠它）；漏了 POST /images 会 500
+python-multipart>=0.0.9

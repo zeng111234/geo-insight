@@ -28,7 +28,10 @@ from pathlib import Path
 BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND / "src"))
 
+from geo.console import use_utf8_console  # noqa: E402
 from geo.domain import mention_parser  # noqa: E402
+
+use_utf8_console()
 
 THRESHOLD = 0.8
 

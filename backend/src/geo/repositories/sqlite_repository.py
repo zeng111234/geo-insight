@@ -465,6 +465,73 @@ def list_articles(conn: sqlite3.Connection, tracker_id: str, tenant_id: str) -> 
     return [dict(r) for r in rows]
 
 
+def list_articles_grouped(conn: sqlite3.Connection, tenant_id: str) -> list[dict]:
+    """租户下全部客户的文章，按客户分组，带行业标签。
+
+    为什么需要：内容工作室原来一次只绑一个 tracker，19 个客户的稿子各看各的，
+    没有一处能一眼看到「哪个客户还没开工、谁的稿子堆着没发」。这里一次查全，
+    由前端按客户分区块渲染。
+
+    空客户也要返回（articles 为空数组）——「0 篇」本身就是运营要看的信息。
+    """
+    trackers = conn.execute(
+        """SELECT t.id, t.name, t.industry, t.region, b.name AS brand_name
+           FROM tracker t JOIN brand b ON b.id = t.brand_id
+           WHERE t.tenant_id = ?
+           ORDER BY t.name""",
+        (tenant_id,),
+    ).fetchall()
+
+    rows = conn.execute(
+        """
+        SELECT a.id, a.tracker_id, a.title, a.template_key, a.status, a.version,
+               a.goal, a.updated_at,
+               (SELECT COUNT(*) FROM article_fact f WHERE f.article_id = a.id) AS fact_total,
+               (SELECT COUNT(*) FROM article_fact f WHERE f.article_id = a.id AND f.verdict = 'pending') AS fact_pending,
+               (SELECT COUNT(*) FROM publication p WHERE p.article_id = a.id) AS publication_total
+        FROM article a
+        WHERE a.tenant_id = ?
+        ORDER BY CASE a.status WHEN 'published' THEN 0 WHEN 'review' THEN 1 ELSE 2 END,
+                 a.updated_at DESC
+        """,
+        (tenant_id,),
+    ).fetchall()
+
+    by_tracker: dict[str, list[dict]] = {}
+    for r in rows:
+        item = dict(r)
+        by_tracker.setdefault(item.pop("tracker_id"), []).append(item)
+
+    clients = []
+    for t in trackers:
+        items = by_tracker.get(t["id"], [])
+        clients.append({
+            "tracker_id": t["id"],
+            "name": t["name"],
+            "brand_name": t["brand_name"],
+            "industry": t["industry"] or "未分类",
+            "region": t["region"] or "",
+            "article_count": len(items),
+            # 待处理＝草稿+审核中；发布数单列，运营关心的是「还有多少没发」
+            "pending_count": sum(1 for a in items if a["status"] != "published"),
+            "published_count": sum(1 for a in items if a["status"] == "published"),
+            "articles": items,
+        })
+
+    # 有稿子的客户排前面，同组内按最新更新时间倒序；空客户按名字垫底。
+    def sort_key(c: dict):
+        latest = max((a["updated_at"] or "" for a in c["articles"]), default="")
+        return (0 if c["article_count"] else 1, _desc_key(latest), c["name"])
+
+    clients.sort(key=sort_key)
+    return clients
+
+
+def _desc_key(s: str) -> tuple:
+    """把「更新时间倒序」变成可正序排序的键（时间越大排越前）。"""
+    return tuple(-ord(ch) for ch in s)
+
+
 def _parse_article_images(raw) -> list[str]:
     """DB 里的 images 是 JSON 字符串;空/坏数据一律当空列表,不让坏值 500。"""
     if not raw:
@@ -550,9 +617,12 @@ def create_publications(
         ).fetchone()
         if row is None:
             pub_id = uuid.uuid4().hex
+            # origin='real'：这一行是真实发布链路建的（浏览器自动化派发），
+            # 与 seed.py 写的 demo-article 假记录区分开。任务页「仅真实」
+            # 靠这一列判断，写错就等于那个开关失效。
             conn.execute(
-                """INSERT INTO publication(id, article_id, channel_id, status, created_at)
-                   VALUES (?, ?, ?, 'queued', ?)""",
+                """INSERT INTO publication(id, article_id, channel_id, status, origin, created_at)
+                   VALUES (?, ?, ?, 'queued', 'real', ?)""",
                 (pub_id, article_id, ch["id"], created_at),
             )
             created.append(pub_id)

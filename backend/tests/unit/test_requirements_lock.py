@@ -20,7 +20,7 @@ BACKEND = Path(__file__).resolve().parents[2]
 LOCK = BACKEND / "requirements.lock.txt"
 LOOSE = BACKEND / "requirements.txt"
 
-DIRECT = {"starlette", "uvicorn", "playwright"}
+DIRECT = {"starlette", "uvicorn", "playwright", "python-multipart"}
 # 这三个直接依赖的传递闭包（Python 3.12 / Linux 实际会装的）
 TRANSITIVE = {
     "anyio",

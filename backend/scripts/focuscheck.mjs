@@ -24,6 +24,21 @@ try {
   await send("Page.navigate", { url: BASE + "/login" });
   await sleep(2500);
 
+  // 前置检查：本脚本验的是登录页的焦点环，要求实例**开着鉴权**。
+  // 免鉴权实例（GEO_AUTH_REQUIRED=0）下 /login 会 302 回首页，页面上没有
+  // input[name=email]，后面的断言就变成"元素不存在"的假红——
+  // 那不是样式坏了，是跑错实例。这里先说清楚，别让人去改 CSS。
+  const hasLoginForm = await ev(`!!document.querySelector('input[name=email]')`);
+  if (!hasLoginForm) {
+    console.log("SKIP  需要开鉴权的实例（GEO_AUTH_REQUIRED=1）才有登录表单；");
+    console.log("      当前 /login 没有 input[name=email]，多半是免鉴权模式跳走了。");
+    console.log("      跑法：GEO_AUTH_REQUIRED=1 python backend/run.py --no-browser");
+    // 用专用异常退出，让 finally 里的 chrome.kill() 照常执行
+    const skip = new Error("SKIP: 实例未开鉴权");
+    skip.skip = true;
+    throw skip;
+  }
+
   // 用真 Tab 键让浏览器进入 keyboard 模态，触发 :focus-visible
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
@@ -45,22 +60,42 @@ try {
   check(info.offset === "2px", "焦点环 offset 2px", info.offset);
 
   // input 焦点：focus-visible 不应被 outline:none 盖掉
-  await ev(`(function(){var el=document.querySelector('input[name=email]');if(el){el.focus();return true}return false})()`);
-  // focus() 不触发 focus-visible，再按一次 Tab 键进入键盘模态后 shift+tab 回到 input
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
-  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
-  await sleep(300);
-  const inputInfo = await ev(`(function(){
-    var el=document.activeElement; var cs=getComputedStyle(el);
-    return {tag:el.tagName, type:el.getAttribute('type'), fv:el.matches(':focus-visible'),
-      outlineStyle:cs.outlineStyle, outlineWidth:cs.outlineWidth, shadow:cs.boxShadow};
+  //
+  // 用键盘真的把焦点走到 input 上，而不是 el.focus()：focus() 走的是脚本路径，
+  // 浏览器不会置 :focus-visible，测出来的必然是 false（假红）。
+  // 原实现是 focus() 后再按一次 Tab —— 那一步反而把焦点**移走**了，
+  // 断言拿到的是下一个可聚焦元素（实测是个 <a>），于是恒红。
+  // 正确做法：从 body 开始按 Tab 逐个前进，直到 activeElement 是这个 input。
+  const reached = await ev(`(function(){
+    var el = document.querySelector('input[name=email]');
+    if (!el) return false;
+    el.blur();
+    if (document.activeElement) document.activeElement.blur();
+    return true;
   })()`);
-  check(inputInfo.tag === "INPUT" && inputInfo.fv, "input 键盘焦点触发 focus-visible", JSON.stringify(inputInfo).slice(0, 80));
-  check(inputInfo.outlineStyle === "solid" && inputInfo.outlineWidth === "2px",
-    "input 焦点环没被 outline:none 盖掉", `${inputInfo.outlineStyle}/${inputInfo.outlineWidth}`);
+  let inputInfo = null;
+  for (let i = 0; i < 12 && reached; i++) {
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+    await sleep(120);
+    inputInfo = await ev(`(function(){
+      var el = document.activeElement; var cs = getComputedStyle(el);
+      return {tag: el.tagName, type: el.getAttribute('type'), name: el.getAttribute('name'),
+        fv: el.matches(':focus-visible'),
+        outlineStyle: cs.outlineStyle, outlineWidth: cs.outlineWidth, shadow: cs.boxShadow};
+    })()`);
+    if (inputInfo && inputInfo.tag === "INPUT") break;
+  }
+  check(!!inputInfo && inputInfo.tag === "INPUT" && inputInfo.fv,
+    "input 键盘焦点触发 focus-visible", JSON.stringify(inputInfo).slice(0, 90));
+  check(inputInfo && inputInfo.outlineStyle === "solid" && inputInfo.outlineWidth === "2px",
+    "input 焦点环没被 outline:none 盖掉", `${inputInfo && inputInfo.outlineStyle}/${inputInfo && inputInfo.outlineWidth}`);
 
   const failed = results.filter((x) => !x).length;
   console.log(failed === 0 ? "\nALL FOCUS CHECKS PASSED" : `\n${failed} FAILED`);
   process.exitCode = failed === 0 ? 0 : 1;
-} catch (e) { console.error("ERROR", e.message); process.exitCode = 1; }
+} catch (e) {
+  if (e.skip) { process.exitCode = 2; }
+  else { console.error("ERROR", e.message); process.exitCode = 1; }
+}
 finally { try { ws?.close(); } catch {} chrome.kill(); }

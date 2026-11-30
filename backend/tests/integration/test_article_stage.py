@@ -61,18 +61,39 @@ class ArticleStageTest(unittest.TestCase):
         )
         self.conn.commit()
 
-    def test_initial_state_has_one_active(self):
+    def test_missing_rows_read_as_initial_state(self):
+        """缺阶段行时按 initial_status 兜底，而不是全 pending。
+
+        旧行为是"缺行 → 全 pending → current=None"，界面步骤条因此没有任何高亮，
+        用户看不出该从哪一步开始（browsercheck 的「阶段状态已落库已渲染」红过）。
+        演示库与历史库里直接 INSERT 的文章都走这条路，所以必须在读时兜住。
+        注意：get_stages 仍是纯读，不写库——兜的是返回值，不是数据库。
+        """
         state = svc.get_stages(self.conn, self.article_id)
-        # get_stages 是纯读，不会写库；阶段由 create_article / ensure_stages 初始化
         self.assertEqual(state["total"], 6)
-        self.assertIsNone(state["current"])
-        svc.ensure_stages(self.conn, self.article_id)
-        state = svc.get_stages(self.conn, self.article_id)
         self.assertEqual(state["current"], "research")
         self.assertEqual(state["completed"], 0)
         self.assertEqual(
             len([x for x in state["items"] if x["status"] == stages.ACTIVE]), 1
         )
+        # 纯读：库里仍然没有阶段行
+        rows = self.conn.execute(
+            "SELECT COUNT(*) FROM article_stage WHERE article_id = ?", (self.article_id,)
+        ).fetchone()[0]
+        self.assertEqual(rows, 0, "get_stages 不该写库")
+
+        # ensure_stages 之后落库，读出来还是同一状态
+        svc.ensure_stages(self.conn, self.article_id)
+        state = svc.get_stages(self.conn, self.article_id)
+        self.assertEqual(state["current"], "research")
+        self.assertEqual(state["completed"], 0)
+
+    def test_published_article_without_rows_reads_all_done(self):
+        """已发布文章缺行时六阶段全 done——不该让老文章看起来「还没开始」。"""
+        self._add_article("pub-no-stage", "published")
+        state = svc.get_stages(self.conn, "pub-no-stage")
+        self.assertEqual(state["completed"], 6)
+        self.assertIsNone(state["current"])
 
     def test_complete_advances_to_next_stage(self):
         svc.ensure_stages(self.conn, self.article_id)

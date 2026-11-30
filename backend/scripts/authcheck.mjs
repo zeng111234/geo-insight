@@ -18,8 +18,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/[\\/]$/, "");
-const BASE_PORT = 8139;
-const CDP_PORT = 9357;
+// 端口可覆盖：8139 同时被 writer_api_eval / writer_errorcheck 用，
+// 编排里并行/连跑时会撞（表现为「鉴权实例没起来 health 非 200」，
+// 实际是端口被别的实例占着）。留 GEO_AUTHCHECK_PORT 给编排方避让。
+const BASE_PORT = Number(process.env.GEO_AUTHCHECK_PORT || 8161);
+const CDP_PORT = Number(process.env.GEO_AUTHCHECK_CDP_PORT || 9357);
 const BASE = `http://127.0.0.1:${BASE_PORT}`;
 const EMAIL = "admin@authcheck.local";
 const PASSWORD = "AuthCheck-Strong-2026!";

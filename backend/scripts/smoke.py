@@ -26,6 +26,10 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from geo.console import use_utf8_console
+
+use_utf8_console()
 # 0 = 自动挑空闲端口。开发服务常占着 8123，若冒烟也去连它，
 # 请求会打到开发库而不是本脚本刚 seed 的临时库，断言就成了假绿灯。
 PORT = int(os.getenv("GEO_SMOKE_PORT", "0"))
@@ -582,7 +586,21 @@ def main() -> None:
 
         status, body = get(f"/v1/trackers/{TRACKER}")
         check("tracker detail has aliases", status == 200 and len(body["brand"]["aliases"]) == 3, body.get("brand"))
-        check("daily planned = 60", body["sampling"]["daily_planned"] == 60, body["sampling"])
+        # 不写死数字：口径是「核心×次×模型 + 长尾×次×模型」，长尾次数从 1 改到 3 时
+        # 这里曾漏改，冒烟红了一次才被发现。断言改为按接口自报的 breakdown 现算，
+        # 口径一改，断言自动跟随，但乘错/漏项仍会红。
+        _plan = body["sampling"]
+        _bd = _plan["breakdown"]
+        _expected_daily = (
+            _bd["core_questions"] * _plan["core_times"] * _bd["model_count"]
+            + _bd["long_tail_questions"] * _plan["long_tail_times"] * _bd["model_count"]
+        )
+        check(
+            "daily planned = 核心×次×模型 + 长尾×次×模型",
+            _plan["daily_planned"] == _expected_daily
+            and _bd["core_daily"] + _bd["long_tail_daily"] == _plan["daily_planned"],
+            _plan,
+        )
         check(
             "failure rate over threshold",
             body["sampling"]["failure"]["status"] == "over_threshold"

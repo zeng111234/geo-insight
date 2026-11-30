@@ -26,6 +26,10 @@ import sys
 import tempfile
 from datetime import date, timedelta
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from geo.console import use_utf8_console
+
+use_utf8_console()
 
 # 演练用的假数据，一眼能和真数据分开
 BRAND = "辽宁辽征"

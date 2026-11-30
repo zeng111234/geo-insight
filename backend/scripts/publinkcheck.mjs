@@ -52,13 +52,25 @@ try {
   const honestMarks = rows.filter((r) => r.text.includes("演示回链"));
   check(honestMarks.length >= 3, "假链标为演示回链（非真实发布）", String(honestMarks.length));
 
-  // 真实回链仍然可点
+  // 真实回链仍然可点（有真链时必须可点）。
+  // 演示库里 6 条发布记录全是 demo-article 假链，没有真链样本——
+  // 这时不该判失败（假红），而是跳过这半条并说清原因。
   const realLink = rows.find((r) => r.href && /real-article/.test(r.href));
-  check(!!realLink, "真实回链可点", realLink ? realLink.href : "none");
+  let skipped = false;
+  if (realLink) {
+    check(true, "真实回链可点", realLink.href);
+  } else {
+    console.log("SKIP  库里没有真实发布回链（演示库全是 demo-article 假链）；");
+    console.log("      这半条需要真实发布过至少一次才有样本。");
+    skipped = true;
+  }
 
   check(errors.length === 0, "全程无 JS 异常", errors.join("; ").slice(0, 120));
   const failed = results.filter((x) => !x).length;
   console.log(failed === 0 ? "\nALL PUB LINK CHECKS PASSED" : `\n${failed} FAILED`);
-  process.exitCode = failed === 0 ? 0 : 1;
-} catch (e) { console.error("ERROR", e.message); process.exitCode = 1; }
+  process.exitCode = failed === 0 ? (skipped ? 2 : 0) : 1;
+} catch (e) {
+  if (e.skip) { process.exitCode = 2; }
+  else { console.error("ERROR", e.message); process.exitCode = 1; }
+}
 finally { try { ws?.close(); } catch {} chrome.kill(); }

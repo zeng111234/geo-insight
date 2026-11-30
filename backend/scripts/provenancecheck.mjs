@@ -91,7 +91,29 @@ try {
     "演示明细每条带'演示数据'来源标签", `${tags1.length} 条标签`);
 
   // 3. 真实试点对象：横幅显示真实采集、明细带真实标签
-  await send("Page.navigate", { url: `${BASE}/monitor?tracker=78212285-75c2-4066-b4fc-f2d77288a7dd&tab=answers` });
+  // 对象不写死：78212285 是旧库的试点对象，换库后不存在（页面停在演示对象上，
+  // 于是「真实对象」那几条断言全红，看着像标签渲染坏了）。
+  // 动态找一个**有真实数据**的对象；一个都没有就 SKIP——这是数据前提，
+  // 不是代码缺陷（演示库里 100% 是种子数据，本来就不存在这种对象）。
+  const realTracker = process.env.GEO_REAL_TRACKER || await evaluate(`(async function(){
+    var d = await (await fetch('/v1/trackers')).json();
+    for (const t of (d.items || [])) {
+      var r = await fetch('/v1/trackers/' + t.id + '/answers?limit=5&data=real');
+      if (!r.ok) continue;
+      var j = await r.json();
+      if ((j.items || []).some(function(a){ return a.is_real; })) return t.id;
+    }
+    return '';
+  })()`);
+  if (!realTracker) {
+    console.log("SKIP  库里没有含真实采集数据的监控对象（演示库全是种子数据）；");
+    console.log("      这条验的是「真实/演示」两种标签不混淆，需要真实样本。");
+    console.log("      有真实数据后可用 GEO_REAL_TRACKER=<id> 指定。");
+    const skip = new Error("SKIP: 缺少真实数据对象");
+    skip.skip = true;
+    throw skip;
+  }
+  await send("Page.navigate", { url: `${BASE}/monitor?tracker=${realTracker}&tab=answers` });
   await sleep(4000);
   const banner2 = await evaluate(`(function () {
     var el = document.getElementById('sourceBanner');
@@ -111,8 +133,12 @@ try {
   check(demoOnReal === 0, "真实对象明细没有混入演示数据标签", String(demoOnReal));
 
 } catch (e) {
-  console.error("FAIL  脚本异常：", e.message);
-  results.push(false);
+  if (e.skip) {
+    process.exitCode = 2;
+  } else {
+    console.error("FAIL  脚本异常：", e.message);
+    results.push(false);
+  }
 } finally {
   if (ws) try { ws.close(); } catch { /* 已断 */ }
   try { chrome.kill("SIGKILL"); } catch { /* 已退 */ }
@@ -120,4 +146,7 @@ try {
 
 const pass = results.filter(Boolean).length;
 console.log(`\nprovenancecheck: ${pass}/${results.length} 通过`);
-process.exitCode = pass === results.length ? 0 : 1;
+// SKIP（exitCode=2）不能被这里覆盖：数据前提缺失时不该算失败。
+if (process.exitCode !== 2) {
+  process.exitCode = pass === results.length ? 0 : 1;
+}

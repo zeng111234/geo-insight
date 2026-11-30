@@ -35,14 +35,21 @@ try {
   const picked = await ev(`(function(){
     var s=document.getElementById('tracker');
     var opts=Array.from(s.options).filter(function(o){return o.value && /惠策/.test(o.text)});
-    var target=opts[0]||Array.from(s.options).find(function(o){return o.value && o.value!==s.value});
+    // 品牌名不写死「惠策」（旧演示库叫法）。语义是「非第一个对象」——
+    // 这正是联动要验的点：切到别的对象后链接是否跟着变。
+    var cur = s.value;
+    var target=opts[0]||Array.from(s.options).find(function(o){return o.value && o.value!==cur});
     if(!target)return null;
     s.value=target.value;
     s.dispatchEvent(new Event('change',{bubbles:true}));
-    return {id:target.value, name:target.text};
+    return {id:target.value, name:target.text, first: (s.options[0]||{}).value};
   })()`);
   const tid = picked ? picked.id : "";
-  check(!!tid && !/11111111/.test(tid), "切到非默认对象做联动验证", picked ? `${picked.name.slice(0,12)}` : "none");
+  // 判据从「不以 11111111 开头」改成「与第一个选项不同」：
+  // 演示库里第二个对象也是 11111111-...-111111111112 开头的，
+  // 用 id 前缀判断会把合法切换误判成没切（假红）。
+  check(!!tid && picked && tid !== picked.first,
+    "切到非默认对象做联动验证", picked ? `${String(picked.name).slice(0,12)} (${tid.slice(0,8)})` : "none");
   // 把链接 target 设为 _blank 避免导航导致上下文失效，click 触发 app.js 的 href 改写
   const href2 = await ev(`(function(){
     var a=Array.from(document.querySelectorAll('a[href="/studio"]'))[0];

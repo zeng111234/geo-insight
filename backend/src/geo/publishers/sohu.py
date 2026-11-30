@@ -42,9 +42,9 @@ from geo.publishers._base import (
     try_password_login,
 )
 
-if sys.stdout.encoding and sys.stdout.encoding.lower() not in ("utf-8", "utf8"):
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+from geo.console import use_utf8_console
+
+use_utf8_console()
 
 PROFILE_DIR = Path(__file__).resolve().parents[2] / ".browser-profiles" / "sohu"
 # 浏览器路径不写死:靠 _base.find_chrome() 在每台机器上探测(见该函数的说明)

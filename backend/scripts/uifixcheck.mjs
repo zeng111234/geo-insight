@@ -4,7 +4,8 @@
 // 用法：node backend/scripts/uifixcheck.mjs [BASE]
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-const BASE = process.argv[2] || "http://127.0.0.1:8123";
+// 端口优先级：命令行参数 > GEO_BASE > 默认 8123（统一约定，批量跑脚本靠它）。
+const BASE = process.argv[2] || process.env.GEO_BASE || "http://127.0.0.1:8123";
 const PORT = Number(process.env.GEO_CDP_PORT || 9475);
 const CHROME = ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"].filter(existsSync)[0];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -41,9 +42,16 @@ try {
   check(typeof badge === "string" && badge.indexOf("<svg") >= 0, "DeepSeek 头像用 SVG", String(badge).slice(0, 60));
   check(typeof badge === "string" && !/>D</.test(badge), "头像不再是字母 D", badge.match(/model-badge-av[^>]*>(.{0,20})/)?.[1] || "");
   check(typeof badge === "string" && badge.indexOf("DeepSeek") >= 0, "模型名仍是 DeepSeek", "");
-  // 其它模型仍用字母（回退不能被破坏）
+  // 其它模型也都换成了官方 SVG（simple-icons / theSVG，见 model-logos.js 顶部许可注释），
+  // 所以「字母回退」不再是期望值——原断言写死 />K</，logo 补齐后恒红。
+  // 现在守两件真事：① 有 logo 的模型出 SVG；② 查不到的模型仍回退成字母，
+  // 不能因为没 logo 就渲染成空白头像。
   const kb = await ev(`GEO.modelBadge('kimi')`);
-  check(typeof kb === "string" && />K</.test(kb), "其它模型仍用字母回退(Kimi K)", String(kb).slice(0, 70));
+  check(typeof kb === "string" && kb.indexOf("<svg") >= 0, "Kimi 头像用 SVG", String(kb).slice(0, 70));
+  const unknown = await ev(`GEO.modelBadge('no-such-model')`);
+  check(typeof unknown === "string" && unknown.indexOf("<svg") < 0
+        && /model-badge-av[^>]*>\s*[A-Za-z]/.test(unknown),
+    "未知模型回退成字母", String(unknown).slice(0, 70));
 
   // 2) AI 助手 markdown 渲染：注入可控消息，走真实 renderMd（仍在首页）
   const mdResult = await ev(`(function(){

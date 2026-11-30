@@ -5,7 +5,8 @@
 // 用法：node backend/scripts/backcheck.mjs [BASE]
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-const BASE = process.argv[2] || "http://127.0.0.1:8123";
+// 端口优先级：命令行参数 > GEO_BASE > 默认 8123（统一约定，批量跑脚本靠它）。
+const BASE = process.argv[2] || process.env.GEO_BASE || "http://127.0.0.1:8123";
 const PORT = 9495;
 const CHROME = ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
   "/usr/bin/google-chrome", "/usr/bin/chromium"].filter(existsSync)[0];

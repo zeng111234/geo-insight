@@ -1,5 +1,11 @@
 // 模型下拉「·网页」标注与筛选未破坏的 CDP 验收。
-// 守两件事：① UI 诚实标注只有网页渠道；② 加标注没把 value/筛选搞坏。
+// 守两件事：① UI 诚实标注「端」这个维度的真实情况；② 加标注没把 value/筛选搞坏。
+//
+// 2026-11-30 更新：模型下拉**有意**不再写「· 网页」。理由写在 monitor.html 里——
+// 模型与端是两个独立维度（modelFilter / clientFilter），两处都标端会口径打架。
+// 所以「诚实标注」的落点变成了：下拉里只出现纯模型名（不假装支持手机端），
+// 而「手机端未接入」这句提示由 modelChannelHint 在选中 mobile 时给出。
+// 原断言写死「· 网页」，是改版前的口径，已过时。
 // 用法：先起 GEO_PORT=8138 的新实例，再 GEO_BASE=http://127.0.0.1:8138 node modelhintcheck.mjs
 
 import { spawn } from "node:child_process";
@@ -81,16 +87,22 @@ try {
       return { value: o.value, text: o.textContent };
     }),
     hint: document.getElementById('modelChannelHint')?.textContent || '',
+    clientOptions: Array.from(document.querySelectorAll('#clientFilter option'))
+      .map(function (o) { return o.value; }).join(','),
   })`);
 
   const real = ui.options.filter((o) => o.value);
-  // 注意中间有点号+空格："doubao · 网页"。第一版写成 "·网页" 误报红——
-  // 断言里的一个空格让功能明明对了却显示失败，比断言宽松更危险。
-  check(real.length > 0 && real.every((o) => o.text.includes("· 网页")),
-    "模型选项都标注了「·网页」", real.map((o) => o.text).join(" / "));
-  check(real.every((o) => !/手机|mobile/.test(o.text)),
-    "没有假装支持手机端");
-  check(ui.hint.includes("未接入"), "标注了手机端未接入", ui.hint);
+  // 模型下拉只放纯模型名：不带「· 网页」后缀（端由 clientFilter 决定），
+  // 也不能出现手机/mobile 字样假装支持（那是 clientFilter 的职责）。
+  check(real.length > 0 && real.every((o) => /^[a-z]+$/.test(o.text.trim())),
+    "模型选项是纯模型名，不带端后缀", real.map((o) => o.text).join(" / "));
+  check(real.every((o) => !/手机|mobile|网页/.test(o.text)),
+    "没有在模型下拉里混入端标注");
+  // 「未接入」的诚实提示改由 hint 承担：默认说明端可单独筛选，
+  // 选 mobile 时明确说手机端没接入、结果可能为 0。
+  check(ui.hint.includes("端"), "hint 说明了端维度", ui.hint);
+  check(ui.clientOptions && ui.clientOptions.includes("mobile"),
+    "端下拉里确实有手机端可选", String(ui.clientOptions));
 
   // 筛选没被标注破坏：value 仍是纯 model_key，选中后 URL 带 model、列表刷新
   const before = await evaluate(`document.querySelectorAll('[data-answer]').length`);

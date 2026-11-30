@@ -274,6 +274,9 @@ def main(argv: list[str] | None = None) -> int:
     import argparse
     import sys
 
+    from geo.console import use_utf8_console
+
+    use_utf8_console()
     parser = argparse.ArgumentParser(description="查看/应用数据库迁移")
     parser.add_argument("--apply", action="store_true", help="应用未落地的迁移（默认只查看）")
     parser.add_argument("--db", default=None, help="数据库文件，默认取 GEO_DB_PATH")

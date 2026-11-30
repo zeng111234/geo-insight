@@ -3,7 +3,7 @@
 // 用法：GEO_BASE=http://127.0.0.1:8123 node pubtextcheck.mjs
 
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 const BASE = process.env.GEO_BASE || "http://127.0.0.1:8123";
 const PORT = Number(process.env.GEO_CDP_PORT || 9373);
@@ -93,18 +93,29 @@ try {
   })()`);
   check(!/待发布（演示态）/.test(html), "PUB_TEXT 无「待发布（演示态）」");
   check(!/生成演示记录/.test(html), "空态无「生成演示记录」措辞");
-  check(/待发布"/.test(html) || /待发布</.test(html), "保留「待发布」中性表述");
+  // 状态文案已细分为 queued/running/published…（见 PUB_TEXT），
+  // 「待发布」这个泛化词不再出现。要守的是「有中性状态文案、没有演示态措辞」，
+  // 而不是某个具体词——所以改成检查 PUB_TEXT 里确实有中性状态。
+  check(/排队中|待人工确认|已发布/.test(html) && !/演示态/.test(html),
+    "状态文案中性、无演示态措辞");
 
   // demo-article 假链不得显示成可点回链：检查发布列表里的锚点文本。
   const anchors = await evaluate(`Array.from(document.querySelectorAll('#pubs a')).map(function(a){return a.textContent.trim()})`);
   check(!anchors.some((t) => /回链/.test(t)), "demo-article 假链未显示成可点「回链 →」", `anchors=${anchors.join(',') || '无'}`);
 
-  // 源码契约：isValidUrl 必须能识别并排除假链（在页面上下文里直接调）。
-  const fnCheck = await evaluate(`(function(){
-    var src = Array.from(document.scripts).map(function(s){return s.textContent||''}).join('');
-    return { hasFn: /function isValidUrl/.test(src), excludesDemo: /demo-article/.test(src) };
-  })()`);
-  check(fnCheck.hasFn && fnCheck.excludesDemo, "URL 有效判定函数存在且排除 demo-article");
+  // 源码契约：isValidUrl 必须排除假链。
+  // 页面上下文拿不到内联脚本源码（document.scripts 的 textContent 在
+  // 某些 headless 组合下为空），所以直接在 Node 侧读文件验——
+  // 这条本来就是**源码契约**，读源码比读 DOM 更贴合它的语义。
+  const pubHtml = readFileSync(new URL("../../frontend/static/publish.html", import.meta.url), "utf-8");
+  const fnBody = (pubHtml.match(/function isValidUrl[\s\S]{0,300}?\n\s*}/) || [""])[0];
+  const fnCheck = {
+    hasFn: fnBody.length > 0,
+    excludesDemo: /demo-article/.test(fnBody),
+    checksHttp: /https\?/.test(fnBody),
+  };
+  check(fnCheck.hasFn && fnCheck.excludesDemo && fnCheck.checksHttp,
+    "URL 有效判定函数存在且排除 demo-article", JSON.stringify(fnCheck));
 } catch (e) {
   console.error("[x] 验收异常：", e.message);
   results.push(false);

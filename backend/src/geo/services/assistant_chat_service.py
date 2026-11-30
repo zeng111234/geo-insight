@@ -50,7 +50,10 @@ def _period(days: int = SNAPSHOT_DAYS) -> tuple[str, str]:
 
 def snapshot(conn, tracker_id: str, tenant_id: str) -> dict:
     """收集真实数据快照。只调现有 service，不臆造、不重复写 SQL。"""
-    tracker = assistant_service.collect_material(conn, tracker_id, tenant_id)
+    # AI 助手是只读数据回答问题，不是写稿——不需要关联问题。
+    tracker = assistant_service.collect_material(
+        conn, tracker_id, tenant_id, require_question=False
+    )
     start, end = _period()
     overview = metric_service.build_overview(conn, tracker_id, start, end, None, None, None)
     cards = overview.get("cards", {})
@@ -244,7 +247,9 @@ def ask_with_tools(
     """
     from geo.services import assistant_tools as tools
 
-    if not available():
+    # 显式传入 api_key 时以它为准：调用方已经准备好 key，不必再去翻环境变量和
+    # keys.local.json。旧检查只认 available()，导致"传了 api_key 也报未配置"。
+    if not (api_key or available()):
         raise ChatError("NOT_CONFIGURED", "没有配置 LLM key，AI 助手不可用")
 
     steps: list[dict] = []
@@ -361,10 +366,13 @@ def ask_for_tracker(
 
     if not repo.get_tracker(conn, tracker_id, tenant_id):
         raise ChatError("NOT_FOUND", "监控对象不存在")
-    if not available():
+
+    call = chat_fn or ask
+    # 只有真要调 LLM 时才要求 key。注入了 chat_fn 的调用方（测试、离线评估）
+    # 根本不联网，卡在这里会让"能注入的缝"变成假的。
+    if call is ask and not available():
         raise ChatError("NOT_CONFIGURED", "没有配置 LLM key，AI 助手不可用")
 
     snap = snapshot(conn, tracker_id, tenant_id)
-    call = chat_fn or ask
     result = call(snap, question)
     return {**result, "snapshot_period": snap.get("period")}

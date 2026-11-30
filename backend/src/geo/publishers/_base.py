@@ -76,10 +76,15 @@ def find_chrome() -> str | None:
 
 
 def ensure_utf8() -> None:
-    """Windows 控制台可能是 cp1252/cp936,强制 UTF-8,中文提示才不会炸。"""
-    for stream in (sys.stdout, sys.stderr):
-        if stream.encoding and stream.encoding.lower() not in ("utf-8", "utf8"):
-            stream.reconfigure(encoding="utf-8", errors="replace")
+    """Windows 控制台可能是 cp1252/cp936,强制 UTF-8,中文提示才不会炸。
+
+    实现统一收到 `geo.console.use_utf8_console()`:那里有一份更完整的处理
+    (幂等、流不支持 reconfigure 时静默跳过、errors 用 backslashreplace 保留
+    可逆信息)。这里保留函数名是为了不惊动各渠道模块已有的调用点。
+    """
+    from geo.console import use_utf8_console
+
+    use_utf8_console()
 
 
 def profile_dir(name: str) -> Path:

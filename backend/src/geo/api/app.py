@@ -1066,6 +1066,24 @@ async def list_articles(request: Request):
         conn.close()
 
 
+async def list_articles_grouped(request: Request):
+    """租户下全部客户的文章，按客户分组（含空客户）。
+
+    内容工作室要按客户公司分类看稿，而不是一次只绑一个对象。
+    返回 clients[]，每项带 industry / article_count / articles[]。
+    """
+    conn = db.connect()
+    try:
+        clients = repo.list_articles_grouped(conn, _tenant(request))
+        return JSONResponse({
+            "items": clients,
+            "total_articles": sum(c["article_count"] for c in clients),
+            "total_clients": len(clients),
+        })
+    finally:
+        conn.close()
+
+
 async def create_article(request: Request):
     """新建草稿文章：手写的试点稿子也要进系统，才能发布、归因、判定。"""
     payload = await _json_body(request)
@@ -1110,9 +1128,19 @@ async def generate_ai_draft(request: Request):
                 conn, tracker_id, tenant_id,
                 question_id=payload.get("question_id") or None,
                 reference=str(payload.get("reference") or "")[:2000],
+                # 不传或传 "auto" 就按问题文本自动匹配骨架
+                style_key=str(payload.get("style") or "").strip() or "auto",
             )
         except assistant_service.AssistantError as exc:
-            status = 404 if exc.code == "NOT_FOUND" else (503 if exc.code.startswith("NOT_") else 502)
+            # QUESTION_REQUIRED 是用户没选问题，属于输入错误（400），不是服务端故障。
+            if exc.code == "NOT_FOUND":
+                status = 404
+            elif exc.code == "QUESTION_REQUIRED":
+                status = 400
+            elif exc.code.startswith("NOT_"):
+                status = 503
+            else:
+                status = 502
             return _error(request, exc.code, exc.message, status)
         except content_service.QuestionNotFoundError as exc:
             # 兜底：万一越界问题绕过 collect_material，也不能让用户看到 500。
@@ -1146,6 +1174,79 @@ async def article_detail(request: Request):
             article = repo.update_article(conn, article_id, title.strip(), body, _now())
 
         return JSONResponse(article)
+    finally:
+        conn.close()
+
+
+async def article_fact_cross_check(request: Request):
+    """正文 vs 事实清单交叉检查：GET /articles/{id}/facts/cross-check。
+
+    事实核实原来纯靠人工眼力——系统不告诉你「正文里哪句话在清单里找不到依据」。
+    这里把两者对齐，挑出可疑句子与「已驳回但正文仍在用」的表述，缩小人工核对范围。
+    只读，不改任何数据。
+    """
+    article_id = request.path_params["article_id"]
+    conn = db.connect()
+    try:
+        article = repo.get_article(conn, article_id)
+        if not article or article["tenant_id"] != _tenant(request):
+            return _error(request, "NOT_FOUND", "article not found", 404)
+        return JSONResponse(article_stage_service.cross_check(conn, article_id))
+    finally:
+        conn.close()
+
+
+async def add_article_fact(request: Request):
+    """手工添加一条事实：POST /articles/{id}/facts。
+
+    原来事实只能从 AI 生成或导入进来，手写文章没法补录依据，
+    审核那一步永远没有东西可审。新加的事实默认 pending，走同一套三态审核。
+    """
+    article_id = request.path_params["article_id"]
+    conn = db.connect()
+    try:
+        article = repo.get_article(conn, article_id)
+        if not article or article["tenant_id"] != _tenant(request):
+            return _error(request, "NOT_FOUND", "article not found", 404)
+
+        payload = await _json_body(request)
+        if isinstance(payload, JSONResponse):
+            return payload
+        claim = payload.get("claim")
+        source_ref = payload.get("source_ref")
+        if not isinstance(claim, str):
+            return _error(request, "VALIDATION_ERROR", "claim must be a string")
+        if source_ref is not None and not isinstance(source_ref, str):
+            return _error(request, "VALIDATION_ERROR", "source_ref must be a string")
+        try:
+            added = fact_service.add_fact(conn, article_id, claim, source_ref=source_ref)
+        except fact_service.FactError as exc:
+            code = 404 if exc.code == "NOT_FOUND" else 400
+            return _error(request, exc.code, exc.message, code)
+        conn.commit()
+        return JSONResponse(added, status_code=201)
+    finally:
+        conn.close()
+
+
+async def delete_article_fact(request: Request):
+    """删除一条事实：DELETE /articles/{id}/facts/{fact_id}。
+
+    手输错了要能撤掉，否则只能留脏数据。
+    """
+    article_id = request.path_params["article_id"]
+    fact_id = request.path_params["fact_id"]
+    conn = db.connect()
+    try:
+        article = repo.get_article(conn, article_id)
+        if not article or article["tenant_id"] != _tenant(request):
+            return _error(request, "NOT_FOUND", "article not found", 404)
+        try:
+            fact_service.delete_fact(conn, article_id, fact_id)
+        except fact_service.FactError as exc:
+            return _error(request, exc.code, exc.message, 404)
+        conn.commit()
+        return JSONResponse({"deleted": fact_id})
     finally:
         conn.close()
 
@@ -1276,6 +1377,25 @@ async def article_stages(request: Request):
         if isinstance(payload, JSONResponse):
             return payload
         action = payload.get("action")
+
+        # 软门槛：完成某阶段前先算出「这步看起来还没做完」的提醒。
+        # 不阻断——自用系统的阶段是自律工具，硬拦会挡住自己；
+        # 但把提醒随结果一起返回，前端弹窗让用户确认后再继续。
+        if action == "complete":
+            current = article_stage_service.get_stages(conn, article_id)["current"]
+            if current:
+                warnings = article_stage_service.stage_warnings(conn, article_id, current)
+                # confirm 为空 = 第一次点，先只回提醒不推进；带 confirm=true 才真完成。
+                if warnings and not payload.get("confirm"):
+                    return JSONResponse({
+                        "needs_confirm": True,
+                        "stage": current,
+                        "stage_label": article_stage_service.stages.STAGE_LABELS.get(current, current),
+                        "warnings": warnings,
+                        "items": article_stage_service.get_stages(conn, article_id)["items"],
+                        "current": current,
+                    })
+
         try:
             if action == "set":
                 data = article_stage_service.set_current(conn, article_id, payload.get("stage"))
@@ -1394,6 +1514,209 @@ async def publish_article(request: Request):
         },
         status_code=202,
     )
+
+
+# ---------------------------------------------------------------------------
+# 优化任务（任务看板）
+#
+# 任务不是文章：任务是「让哪个问题被提到」的归口，文章是它的产物。
+# 状态由 article / article_stage / publication 推导，库里只存人工意图
+# （见 domain/task_status.py 与 services/task_service.py 的模块文档）。
+# ---------------------------------------------------------------------------
+
+
+def _task_error(request: Request, exc: Exception) -> JSONResponse:
+    """把 TaskError 的 code 映射成 HTTP 状态码。
+
+    区分 404 / 409 / 400 是有意义的：前端据此决定「刷新一下」还是
+    「提示用户改输入」还是「跳走」，一律 400 会让页面只能弹一句通用错误。
+    """
+    from geo.services import task_service as tasks
+
+    code = getattr(exc, "code", "VALIDATION_ERROR")
+    status = {
+        "NOT_FOUND": 404,
+        "QUESTION_NOT_FOUND": 404,
+        "ILLEGAL_TRANSITION": 409,
+        "STATE_CONFLICT": 409,
+        "HAS_PUBLICATIONS": 409,
+        "NOT_PUBLISHED": 409,
+        "VERDICT_REQUIRED": 400,
+        "UNKNOWN_STATUS": 400,
+    }.get(code, 400)
+    return _error(request, code, getattr(exc, "message", str(exc)), status)
+
+
+async def list_tasks(request: Request):
+    """任务列表 + 看板列计数 + 数据构成，一次给全（页面不再 N+1）。"""
+    from geo.services import task_service as tasks
+
+    try:
+        limit = int(request.query_params.get("limit", "200"))
+        offset = int(request.query_params.get("offset", "0"))
+    except ValueError:
+        return _error(request, "VALIDATION_ERROR", "limit/offset must be integers")
+    if not 1 <= limit <= 500:
+        return _error(request, "VALIDATION_ERROR", "limit must be between 1 and 500")
+    if offset < 0:
+        return _error(request, "VALIDATION_ERROR", "offset must be >= 0")
+
+    conn = db.connect()
+    try:
+        tracker_id = request.path_params["tracker_id"]
+        tenant_id = _tenant(request)
+        if not repo.get_tracker(conn, tracker_id, tenant_id):
+            return _error(request, "NOT_FOUND", "tracker not found", 404)
+        try:
+            payload = tasks.list_tasks(
+                conn,
+                tracker_id,
+                tenant_id,
+                status=request.query_params.get("status") or None,
+                data=request.query_params.get("data") or "all",
+                query=(request.query_params.get("q") or "").strip() or None,
+                limit=limit,
+                offset=offset,
+            )
+        except tasks.TaskError as exc:
+            return _task_error(request, exc)
+        return JSONResponse(payload)
+    finally:
+        conn.close()
+
+
+async def create_task(request: Request):
+    """建任务。机会页「生成任务」走这里，同问题已有进行中任务时返回既有任务。"""
+    from geo.services import task_service as tasks
+
+    payload = await _json_body(request)
+    if isinstance(payload, JSONResponse):
+        return payload
+    conn = db.connect()
+    try:
+        try:
+            task = tasks.create_task(
+                conn,
+                request.path_params["tracker_id"],
+                _tenant(request),
+                payload,
+                actor_id=_actor_id(request),
+            )
+        except tasks.TaskError as exc:
+            return _task_error(request, exc)
+        return JSONResponse(task, status_code=200 if task.get("existing") else 201)
+    finally:
+        conn.close()
+
+
+async def task_detail(request: Request):
+    """任务详情 / 改字段 / 删任务。状态必须走 /advance，这里不收 status。"""
+    from geo.services import task_service as tasks
+
+    task_id = request.path_params["task_id"]
+    tenant_id = _tenant(request)
+    conn = db.connect()
+    try:
+        if request.method == "GET":
+            try:
+                return JSONResponse(tasks.get_task(conn, task_id, tenant_id))
+            except tasks.TaskError as exc:
+                return _task_error(request, exc)
+
+        if request.method == "DELETE":
+            try:
+                removed = tasks.delete_task(
+                    conn, task_id, tenant_id, actor_id=_actor_id(request)
+                )
+            except tasks.TaskError as exc:
+                return _task_error(request, exc)
+            return JSONResponse({"deleted": True, "task": removed})
+
+        payload = await _json_body(request)
+        if isinstance(payload, JSONResponse):
+            return payload
+        if "status" in payload:
+            # 明确拒绝而不是静默忽略：静默会让前端以为改成功了
+            return _error(
+                request,
+                "VALIDATION_ERROR",
+                "改状态请用 POST /tasks/{id}/advance（要留流转痕迹）",
+            )
+        try:
+            return JSONResponse(tasks.update_task(conn, task_id, tenant_id, payload))
+        except tasks.TaskError as exc:
+            return _task_error(request, exc)
+    finally:
+        conn.close()
+
+
+async def task_advance(request: Request):
+    """状态流转。非法迁移 409；结案必须带 verdict 且必须真发布过。"""
+    from geo.services import task_service as tasks
+
+    payload = await _json_body(request)
+    if isinstance(payload, JSONResponse):
+        return payload
+    target = payload.get("status") or payload.get("to")
+    if not isinstance(target, str) or not target:
+        return _error(request, "VALIDATION_ERROR", "status is required")
+    conn = db.connect()
+    try:
+        try:
+            task = tasks.advance(
+                conn,
+                request.path_params["task_id"],
+                _tenant(request),
+                target,
+                verdict=payload.get("verdict") or None,
+                note=(payload.get("note") or "").strip() or None,
+                actor_id=_actor_id(request),
+            )
+        except tasks.TaskError as exc:
+            return _task_error(request, exc)
+        return JSONResponse(task)
+    finally:
+        conn.close()
+
+
+async def task_attach_article(request: Request):
+    """把文章绑到任务上（工作室建稿后回写）。已绑定时幂等。"""
+    from geo.services import task_service as tasks
+
+    payload = await _json_body(request)
+    if isinstance(payload, JSONResponse):
+        return payload
+    article_id = payload.get("article_id")
+    if not isinstance(article_id, str) or not article_id:
+        return _error(request, "VALIDATION_ERROR", "article_id is required")
+    conn = db.connect()
+    try:
+        try:
+            task = tasks.attach_article(
+                conn, request.path_params["task_id"], _tenant(request), article_id
+            )
+        except tasks.TaskError as exc:
+            return _task_error(request, exc)
+        return JSONResponse(task)
+    finally:
+        conn.close()
+
+
+async def tracker_task_map(request: Request):
+    """每个问题上的任务概况，机会页用来显示「已派任务」而不是让人反复点。"""
+    from geo.services import task_service as tasks
+
+    conn = db.connect()
+    try:
+        tracker_id = request.path_params["tracker_id"]
+        tenant_id = _tenant(request)
+        if not repo.get_tracker(conn, tracker_id, tenant_id):
+            return _error(request, "NOT_FOUND", "tracker not found", 404)
+        return JSONResponse(
+            {"items": tasks.question_task_map(conn, tracker_id, tenant_id)}
+        )
+    finally:
+        conn.close()
 
 
 async def article_impact(request: Request):
@@ -2523,6 +2846,7 @@ def create_app() -> Starlette:
             methods=["GET", "POST", "DELETE"],
         ),
         Route(f"{settings.api_prefix}/trackers/{{tracker_id}}/articles", list_articles),
+        Route(f"{settings.api_prefix}/articles/grouped", list_articles_grouped),
         Route(
             f"{settings.api_prefix}/trackers/{{tracker_id}}/articles",
             create_article,
@@ -2539,10 +2863,26 @@ Route(f"{settings.api_prefix}/channels/{{channel_id}}", delete_channel, methods=
 Route(f"{settings.api_prefix}/channels/{{channel_id}}/connect", connect_channel, methods=["POST"]),
 Route(f"{settings.api_prefix}/channels/{{channel_id}}/check", check_channel, methods=["POST"]),
         Route(f"{settings.api_prefix}/articles/{{article_id}}", article_detail, methods=["GET", "PATCH"]),
+        # 注意顺序：cross-check 是固定路径，必须排在 /facts/{fact_id} 之前，
+# 否则会被当成 fact_id="cross-check" 匹配走。
+        Route(
+            f"{settings.api_prefix}/articles/{{article_id}}/facts/cross-check",
+            article_fact_cross_check,
+        ),
+        Route(
+            f"{settings.api_prefix}/articles/{{article_id}}/facts",
+            add_article_fact,
+            methods=["POST"],
+        ),
         Route(
             f"{settings.api_prefix}/articles/{{article_id}}/facts/{{fact_id}}",
             review_article_fact,
             methods=["PATCH"],
+        ),
+        Route(
+            f"{settings.api_prefix}/articles/{{article_id}}/facts/{{fact_id}}",
+            delete_article_fact,
+            methods=["DELETE"],
         ),
         Route(
             f"{settings.api_prefix}/articles/{{article_id}}/stages",
@@ -2557,6 +2897,24 @@ Route(f"{settings.api_prefix}/channels/{{channel_id}}/check", check_channel, met
         Route(f"{settings.api_prefix}/articles/{{article_id}}/images/{{name}}", get_article_image),
         Route(f"{settings.api_prefix}/articles/{{article_id}}/publish", publish_article, methods=["POST"]),
         Route(f"{settings.api_prefix}/articles/{{article_id}}/impact", article_impact),
+        # 优化任务：任务实体与文章/发布分离，状态由数据推导（见 domain/task_status.py）
+        Route(f"{settings.api_prefix}/trackers/{{tracker_id}}/tasks", list_tasks, methods=["GET"]),
+        Route(f"{settings.api_prefix}/trackers/{{tracker_id}}/tasks", create_task, methods=["POST"]),
+        Route(
+            f"{settings.api_prefix}/trackers/{{tracker_id}}/tasks/by-question",
+            tracker_task_map,
+        ),
+        Route(
+            f"{settings.api_prefix}/tasks/{{task_id}}",
+            task_detail,
+            methods=["GET", "PATCH", "DELETE"],
+        ),
+        Route(f"{settings.api_prefix}/tasks/{{task_id}}/advance", task_advance, methods=["POST"]),
+        Route(
+            f"{settings.api_prefix}/tasks/{{task_id}}/article",
+            task_attach_article,
+            methods=["POST"],
+        ),
     ]
     if STATIC_DIR is not None:
         routes.append(Mount("/static", app=StaticFiles(directory=STATIC_DIR), name="static"))

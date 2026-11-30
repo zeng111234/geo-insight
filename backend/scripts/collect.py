@@ -31,10 +31,13 @@ os.chdir(BACKEND)
 from geo import db  # noqa: E402
 from geo.collectors import registry  # noqa: E402
 from geo.collectors.base import CollectorError  # noqa: E402
+from geo.console import use_utf8_console  # noqa: E402
 from geo.repositories import import_repository as import_repo  # noqa: E402
 from geo.repositories import sqlite_repository as repo  # noqa: E402
 from geo.services import collect_service  # noqa: E402
 from geo.settings import settings  # noqa: E402
+
+use_utf8_console()
 
 
 def show_collectors() -> int:

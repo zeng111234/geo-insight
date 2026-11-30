@@ -7,7 +7,9 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 const BASE = process.env.GEO_BASE || "http://127.0.0.1:8123";
 const PORT = Number(process.env.GEO_CDP_PORT || 9466);
-const AID = "5433e581-e6a4-4c85-900f-26145f0c6a75"; // demo 对象下一篇同时有 URL + 人工参考的事实
+// 文章 ID 不写死：换库后旧 UUID 不存在，页面 404 → 徽章数 0（假红）。
+// 默认按「事实里同时有外链与人工参考」动态挑，可用 GEO_ARTICLE 指定。
+let AID = process.env.GEO_ARTICLE || "";
 const CHROME = ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"].filter(existsSync)[0];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const chrome = spawn(CHROME, ["--headless=new", "--disable-gpu", "--no-sandbox", `--remote-debugging-port=${PORT}`, `--user-data-dir=${process.env.TEMP}/geo-sourcebadge-cdp-${Date.now()}`, "about:blank"], { stdio: "ignore" });
@@ -25,16 +27,45 @@ try {
   const errors = [];
   ws.addEventListener("message", (e) => { const m = JSON.parse(e.data); if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.text || "exception"); });
 
-  await send("Page.navigate", { url: BASE + "/studio?article=" + AID });
+  await send("Page.navigate", { url: BASE + "/studio" });
   await sleep(3000);
   if (await ev(`location.pathname`) === "/login") {
     await ev(`(function(){document.querySelector('input[name=email]').value='admin';
       document.querySelector('input[name=password]').value='admin123';
       document.querySelector('form').submit();return true})()`);
     await sleep(2200);
-    await send("Page.navigate", { url: BASE + "/studio?article=" + AID });
-    await sleep(3000);
   }
+
+  // 动态挑文章：事实里同时有外链（source_ref 是 http URL）与人工参考（无 URL），
+  // 才验得出「外部信源 / 第一方自述」两种徽章。
+  if (!AID) {
+    const picked = await ev(`(async function(){
+      var r = await fetch('/v1/trackers/11111111-1111-1111-1111-111111111111/articles');
+      if (!r.ok) return '';
+      var d = await r.json();
+      for (const a of (d.items || [])) {
+        var dr = await fetch('/v1/articles/' + a.id);
+        if (!dr.ok) continue;
+        var dj = await dr.json();
+        var facts = dj.facts || [];
+        var hasUrl = facts.some(function(f){ var s = f.source_ref || f.source_url || ''; return /^https?:/.test(s); });
+        var hasManual = facts.some(function(f){ var s = f.source_ref || f.source_url || ''; return !/^https?:/.test(s); });
+        if (hasUrl && hasManual) return a.id;
+      }
+      return '';
+    })()`);
+    if (picked) AID = picked;
+    console.log("INFO  动态选中文章 " + (AID || "(未找到)"));
+  }
+  if (!AID) {
+    console.log("SKIP  库里找不到「事实里同时有外链与人工参考」的文章；");
+    console.log("      这是本脚本的验证对象，缺了不是徽章坏了。可用 GEO_ARTICLE=<id> 指定。");
+    const skip = new Error("SKIP: 缺少样本文章");
+    skip.skip = true;
+    throw skip;
+  }
+  await send("Page.navigate", { url: BASE + "/studio?article=" + AID });
+  await sleep(3000);
 
   const factsText = await ev(`document.getElementById('facts').innerText`);
   const external = await ev(`document.querySelectorAll('#facts .source-tag.external').length`);
@@ -52,5 +83,8 @@ try {
   const failed = results.filter((x) => !x).length;
   console.log(failed === 0 ? "\nALL SOURCE BADGE CHECKS PASSED" : `\n${failed} FAILED`);
   process.exitCode = failed === 0 ? 0 : 1;
-} catch (e) { console.error("ERROR", e.message); process.exitCode = 1; }
+} catch (e) {
+  if (e.skip) { process.exitCode = 2; }
+  else { console.error("ERROR", e.message); process.exitCode = 1; }
+}
 finally { try { ws?.close(); } catch {} chrome.kill(); }

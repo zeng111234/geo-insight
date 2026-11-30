@@ -83,5 +83,11 @@ class Settings:
     # 启动即崩——这不是"更省资源",是"能不能跑"的区别。
     publish_headless: bool = os.getenv("GEO_PUBLISH_HEADLESS", "0") == "1"
 
+    # ---- 优化任务 ----
+    # 发布后观察多少天算「观察结束」。默认 14 天，对齐 docs/effect-pilot-plan.md
+    # 的判定规则（发布后 14 天比发布前 7 天提升 ≥ 20pp）。
+    # 不写死在 domain/task_status.py 里：观察期是业务约定，会随试点协议调整。
+    task_observe_days: int = max(1, int(os.getenv("GEO_TASK_OBSERVE_DAYS", "14")))
+
 
 settings = Settings()

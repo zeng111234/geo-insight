@@ -31,6 +31,8 @@ def _run_from(cwd: Path) -> str:
         cwd=str(cwd),
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         env=env,
         timeout=30,
     )
@@ -65,7 +67,7 @@ class SettingsPathTest(unittest.TestCase):
         env = {**os.environ, "GEO_DB_PATH": str(ROOT / "custom-test.db")}
         result = subprocess.run(
             [sys.executable, "-c", PROBE],
-            cwd=str(ROOT), capture_output=True, text=True, env=env, timeout=30,
+            cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=30,
         )
         self.assertEqual(result.stdout.strip(), str(ROOT / "custom-test.db"))
 

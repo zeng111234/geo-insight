@@ -143,12 +143,14 @@ try {
   await sleep(3500);
 
   // 1. 对象头按钮齐全且顺序与参考系统一致
+  // 「立即采集」是 a48db42 加的（本机手动补采，不用配定时任务），断言曾漏跟红过。
+  // 新增按钮时要同步这里——顺序本身就是契约，不是"有没有"就算过。
   const labels = await evaluate(`
     Array.from(document.querySelectorAll('.mon-head .acts > *')).map(e => e.textContent.trim())
   `);
   check(
-    JSON.stringify(labels) === JSON.stringify(["下载报告", "表格浏览", "导出", "刷新", "暂停", "删除", "编辑"]),
-    "对象头 7 个按钮，顺序同参考系统", labels.join(" | ")
+    JSON.stringify(labels) === JSON.stringify(["下载报告", "表格浏览", "导出", "立即采集", "刷新", "暂停", "删除", "编辑"]),
+    "对象头 8 个按钮，顺序同参考系统", labels.join(" | ")
   );
 
   // 2. 删除不再要确认：没有确认弹窗/手打输入框，按钮直接可点。

@@ -10,7 +10,10 @@ const BASE = process.env.GEO_BASE || "http://127.0.0.1:8123";
 const PORT = Number(process.env.GEO_CDP_PORT || 9374);
 const PASSWORD = process.env.GEO_PASSWORD || "admin123";
 const EMAIL = process.env.GEO_EMAIL || "admin";
-const TRACKER = process.env.GEO_TRACKER || "d3aae9ce-cb61-468a-9ab2-51d2f4d28bf1";
+// 默认对象回退到演示对象 11111111-...：原来写死 d3aae9ce-... 是旧演示库的 id，
+// 在真实库/新 seed 库里都不存在，脚本会连锁报一串 HTTP 404（看着像接口坏了）。
+// 要测别的对象就显式传 GEO_TRACKER=<id>。
+const TRACKER = process.env.GEO_TRACKER || "11111111-1111-1111-1111-111111111111";
 const CANDIDATES = [
   process.env.GEO_CHROME,
   "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",

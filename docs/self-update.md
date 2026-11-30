@@ -8,7 +8,7 @@
 
 | | 你（发布者） | 同事（使用者） |
 |---|---|---|
-| 机器上要有 | Python + Git（开发机本来就有） | **只要 Python 3.10+**，不需要 git |
+| 机器上要有 | Python + Git（开发机本来就有） | **只要 Python 3.11+**，不需要 git |
 | 日常 | 开发、测试、`git push` | 双击 `start-team.bat` 干活 |
 | 发版 | `python backend/scripts/release_package.py`（3 分钟） | 「系统更新」页 → 检查更新 → 一键更新 |
 | 数据 | 在同事机器上，唯一一份 | 定期双击 `backup-team.bat` |
@@ -34,7 +34,7 @@ python scripts\release_package.py --version 0.1.0 --notes "首个发布版"
 
 把 `app-0.1.0.zip` 发给他（微信/ U 盘），解压到任意文件夹（路径随便，脚本自定位），然后你替他做一次（约 10 分钟）：
 
-1. 装 Python 3.10+（勾 Add to PATH）
+1. 装 Python 3.11+（勾 Add to PATH；3.12 最佳）
 2. `pip install -r <文件夹>\backend\requirements.txt`（就 starlette + uvicorn 两个包）
 3. 建 `<文件夹>\backend\data\team.local.bat`，写一行 `set GEO_ADMIN_PASSWORD=你们的密码`
 4. 双击 `start-team.bat`，防火墙弹窗点「允许」

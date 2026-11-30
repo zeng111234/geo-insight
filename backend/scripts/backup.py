@@ -21,8 +21,11 @@ from pathlib import Path
 BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND / "src"))
 
+from geo.console import use_utf8_console  # noqa: E402
 from geo.services import backup_service  # noqa: E402
 from geo.services.backup_service import BackupError  # noqa: E402
+
+use_utf8_console()
 
 
 def resolve_backup_arg(raw: str) -> str:

@@ -7,12 +7,17 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 
-const BASE = process.argv[2] || "http://127.0.0.1:8123";
+// 端口优先级：命令行参数 > GEO_BASE > 默认 8123（统一约定，批量跑脚本靠它）。
+const BASE = process.argv[2] || process.env.GEO_BASE || "http://127.0.0.1:8123";
 const PORT = 9491;
 const CHROME = ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
   "/usr/bin/google-chrome", "/usr/bin/chromium"].filter(existsSync)[0];
-const DEMO_ANSWER = "0073fb13-8412-4ebb-b076-86b25f2067e0";  // demo 种子，引用全是 example.com
-const REAL_ANSWER = "41717cb2-c49c-4802-b477-a463a4bf9102";  // 真采集，引用是真实域名
+// 答案 ID 不写死：原来固定成旧演示库的两个 UUID，换库/重新 seed 后它们不存在，
+// 于是整段断言变成「页面加载成功」都过不了的假红（和 d3aae9ce 那次同一类坑）。
+// 现在按引用特征动态找：demo=引用全是 example.com 占位域名，real=引用是真实域名。
+// 要指定就传 GEO_DEMO_ANSWER / GEO_REAL_ANSWER。
+let DEMO_ANSWER = process.env.GEO_DEMO_ANSWER || "";
+let REAL_ANSWER = process.env.GEO_REAL_ANSWER || "";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const chrome = spawn(CHROME, ["--headless=new", "--disable-gpu", "--no-sandbox",
@@ -91,6 +96,47 @@ try {
   check(await ev(`typeof citationLinkHtml === 'function'`), "公共 citationLinkHtml 已加载");
   check(await ev(`typeof isExampleCitationUrl === 'function'`), "公共 isExampleCitationUrl 已加载");
 
+  // 动态挑答案：demo = 引用全落在示例占位域名；real = 有真实域名引用。
+  // 判定口径直接调页面上的 isExampleCitationUrl（markdown.js 唯一实现），
+  // 不在这里另写一份正则——两份口径迟早会漂移。
+  if (!DEMO_ANSWER || !REAL_ANSWER) {
+    const picked = await ev(`(async function(){
+      var TRACKERS = ['11111111-1111-1111-1111-111111111111'];
+      var demos = [], reals = [];
+      for (const t of TRACKERS) {
+        var r = await fetch('/v1/trackers/' + t + '/answers?limit=200', {credentials:'include'});
+        if (!r.ok) continue;
+        var d = await r.json();
+        for (const a of (d.items || [])) {
+          var c = await fetch('/v1/answers/' + a.id, {credentials:'include'});
+          if (!c.ok) continue;
+          var cj = await c.json();
+          var cites = cj.citations || [];
+          if (!cites.length) continue;
+          var urls = cites.map(function(x){ return x.url || ''; });
+          var allExample = urls.every(function(u){ return isExampleCitationUrl(u); });
+          var anyReal = urls.some(function(u){ return u && !isExampleCitationUrl(u); });
+          if (allExample && !demos.length) demos.push(a.id);
+          if (anyReal && !reals.length) reals.push(a.id);
+          if (demos.length && reals.length) break;
+        }
+        if (demos.length && reals.length) break;
+      }
+      return {demo: demos[0] || '', real: reals[0] || ''};
+    })()`);
+    DEMO_ANSWER = DEMO_ANSWER || (picked && picked.demo) || "";
+    REAL_ANSWER = REAL_ANSWER || (picked && picked.real) || "";
+    console.log(`INFO  动态选中 demo=${DEMO_ANSWER || "(未找到)"} real=${REAL_ANSWER || "(未找到)"}`);
+  }
+  if (!DEMO_ANSWER || !REAL_ANSWER) {
+    console.log("SKIP  库里找不到「引用全是 example.com」或「有真实域名引用」的答案；");
+    console.log("      这两个样本是该脚本的验证对象，缺了就不是样式问题。");
+    console.log("      可用 GEO_DEMO_ANSWER=<id> GEO_REAL_ANSWER=<id> 显式指定。");
+    const skip = new Error("SKIP: 缺少可验证的答案样本");
+    skip.skip = true;
+    throw skip;
+  }
+
   // 1) demo 答案页：示例链接不可点，且带「示例」标记
   await gotoAndLogin(`/answer/${DEMO_ANSWER}`);
   const demo = await ev(`(function(){
@@ -150,8 +196,11 @@ try {
   console.log(`\n${pass}/${pass + fail} PASSED`);
   if (fail) process.exitCode = 1;
 } catch (e) {
-  console.error("ERR " + String(e.message).split("\n")[0]);
-  process.exitCode = 1;
+  if (e.skip) { process.exitCode = 2; }
+  else {
+    console.error("ERR " + String(e.message).split("\n")[0]);
+    process.exitCode = 1;
+  }
 } finally {
   try { ws?.close(); } catch {}
   chrome.kill();

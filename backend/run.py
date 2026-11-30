@@ -21,6 +21,7 @@ import time
 import urllib.error
 import urllib.request
 import webbrowser
+from contextlib import closing
 from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parent
@@ -75,9 +76,36 @@ def ensure_data(reset: bool) -> str:
     # 判据是"有没有配置过监控对象"，不是"有没有答案"：
     # 答案可能因为还没导入而暂时为空，那不该把整库重灌一遍。
     if current and current[0] > 0:
-        return f"沿用已有数据：{_summary()}；要重建请加 --reset"
+        hint = _upgrade_hint()
+        return f"沿用已有数据：{_summary()}；要重建请加 --reset" + (f"\n      {hint}" if hint else "")
     seed(include_demo_publications=False)
     return f"首次启动，已写入演示数据：{_summary()}"
+
+
+def _upgrade_hint() -> str:
+    """老库升级上来时，新功能对应的表可能是空的——明确说出来，别让人对着空页面猜。
+
+    典型场景：迁移 022 建了 task 表，但旧库里没有任务行，/tasks 看板三列全空。
+    页面本身是对的（没数据就是没数据），但用户会以为功能坏了。
+    这里只提示、不自动灌数据：往别人的库里写演示任务是破坏性操作。
+    """
+    from geo import db
+
+    try:
+        with closing(db.connect()) as conn:
+            trackers = int(conn.execute("SELECT COUNT(*) FROM tracker").fetchone()[0])
+            tasks = int(conn.execute("SELECT COUNT(*) FROM task").fetchone()[0])
+    except sqlite3.OperationalError:
+        # task 表还没有（迁移未跑）——启动流程会自己迁移，这里不必重复提示
+        return ""
+    if trackers > 0 and tasks == 0:
+        return (
+            "提示：/tasks 看板当前是空的（库里 0 个任务，但有 "
+            f"{trackers} 个监控对象）。这是老库升级的正常状态，不是页面坏了；"
+            "要补演示任务请运行 `python run.py --reset`（会重建演示数据，"
+            "手写的真实数据请先备份）。"
+        )
+    return ""
 
 
 def open_when_ready(url: str, timeout: float = 20.0) -> None:

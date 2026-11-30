@@ -26,6 +26,17 @@ try {
   await send("Page.navigate", { url: BASE + "/studio" });
   await sleep(1800);
   const redirected = await ev(`location.pathname`);
+  if (redirected !== "/login") {
+    // 前置检查：本脚本验的是「未登录被拦 → 登录 → 能用」这条链路，
+    // 要求实例**开着鉴权**。免鉴权实例（GEO_AUTH_REQUIRED=0）直接放行，
+    // 第一条断言必然红——那不是登录坏了，是跑错实例。
+    // 顶层不能用 return（ESM），用带标记的异常让 finally 照常清理。
+    console.log("SKIP  需要开鉴权的实例才有登录跳转；当前直接放行（停在 " + redirected + "）。");
+    console.log("      跑法：GEO_AUTH_REQUIRED=1 python backend/run.py --no-browser");
+    const skip = new Error("SKIP: 实例未开鉴权");
+    skip.skip = true;
+    throw skip;
+  }
   check(redirected === "/login", "未登录跳登录页", redirected);
 
   // 填表登录
@@ -65,5 +76,8 @@ try {
   const failed = results.filter((x) => !x).length;
   console.log(failed === 0 ? "\nALL AUTH FLOW CHECKS PASSED" : `\n${failed} FAILED`);
   process.exitCode = failed === 0 ? 0 : 1;
-} catch (e) { console.error("ERROR", e.message); process.exitCode = 1; }
+} catch (e) {
+  if (e.skip) { process.exitCode = 2; }
+  else { console.error("ERROR", e.message); process.exitCode = 1; }
+}
 finally { try { ws?.close(); } catch {} chrome.kill(); }

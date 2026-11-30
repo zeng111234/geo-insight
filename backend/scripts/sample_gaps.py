@@ -30,10 +30,13 @@ BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND / "src"))
 os.chdir(BACKEND)
 
+from geo.console import use_utf8_console  # noqa: E402
 from geo import db  # noqa: E402
 from geo.repositories import import_repository as import_repo  # noqa: E402
 from geo.services import sampling_service  # noqa: E402
 from geo.settings import settings  # noqa: E402
+
+use_utf8_console()
 
 TZ = timezone(timedelta(hours=8))
 TIER_LABEL = {"core": "核心", "long_tail": "长尾"}

@@ -9,7 +9,10 @@ const BASE = process.env.GEO_BASE || "http://127.0.0.1:8149";
 // 用 Node 的 tmpdir()（Windows 真实路径），Chrome 才能读到；Git Bash 的 /tmp 不行。
 const IMAGE = join(tmpdir(), "geo-filescheck-test.png");
 writeFileSync(IMAGE, Buffer.from("89504e470d0a1a0a" + "00".repeat(32), "hex"));
-const TRACKER = process.env.GEO_TRACKER || "d3aae9ce-cb61-468a-9ab2-51d2f4d28bf1";
+// 默认对象回退到演示对象 11111111-...：原来写死 d3aae9ce-... 是旧演示库的 id，
+// 在真实库/新 seed 库里都不存在，脚本会连锁报一串 HTTP 404（看着像接口坏了）。
+// 要测别的对象就显式传 GEO_TRACKER=<id>。
+const TRACKER = process.env.GEO_TRACKER || "11111111-1111-1111-1111-111111111111";
 const CHROME = ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"].filter(existsSync)[0];
 const PORT = Number(process.env.GEO_CDP_PORT || 9461);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

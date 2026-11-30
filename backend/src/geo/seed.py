@@ -143,8 +143,9 @@ def insert_answer(
     answer_id = uid()
     conn.execute(
         """INSERT INTO answer(id, run_item_id, tenant_id, tracker_id, question_id, model_key, model_version,
-                              channel, raw_uri, text, text_hash, collected_at, latency_ms, is_valid)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'api', ?, ?, ?, ?, ?, 1)""",
+                              channel, raw_uri, text, text_hash, collected_at, latency_ms, is_valid,
+                              sample_day)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'api', ?, ?, ?, ?, ?, 1, ?)""",
         (
             answer_id,
             run_item_id,
@@ -158,6 +159,9 @@ def insert_answer(
             h(text),
             collected,
             1200,
+            # 演示数据也补采样日：缺了它「按天缺口 / 槽位去重」看起来像从没采过。
+            # 真实采集路径（collect_service）一直有写，这里原先漏了。
+            str(collected)[:10] if collected else None,
         ),
     )
     if with_list:
@@ -225,6 +229,11 @@ def seed(include_demo_publications: bool = True) -> dict:
             "report_snapshot",
             "report",
             "audit_log",
+            # 任务先于 article/publication 删：task.article_id 指向 article，
+            # task_event.task_id 指向 task。漏掉这两张表会让 seed() 在
+            # 「已经跑过任务的库」上直接撞外键（实测报 FOREIGN KEY constraint failed）。
+            "task_event",
+            "task",
             "publication",
             "article_fact",
             "article",
@@ -729,28 +738,48 @@ def seed_studio(conn, include_demo_publications: bool = True) -> None:
     articles = [
         (
             ART_PUBLISHED,
-            "沈阳刑事律师怎么选：三个可核实的判断标准",
+            "沈阳刑事律师怎么选：3 个能当场验证的标准",
             "\n".join(
                 [
-                    "刑事案件找律师，最怕两件事：一问就承诺结果，二说不清自己做过什么。",
+                    "找刑事律师，多数人会先问「能不能赢」。这个问题问错了——"
+                    "任何对结果的承诺都不该写进合同，问了也只会得到不负责任的答案。",
                     "",
-                    "## 三个可以核实的判断标准",
+                    "真正能当场验证的，是另外三件事。",
                     "",
-                    "1. 是否专做刑事。刑事辩护与民商事诉讼的流程、节点、文书完全不同，团队常年只做刑事，"
-                    "对会见、阅卷、庭前会议的节奏更熟。",
-                    "2. 是否说清辩护思路。第一次沟通就该讲明白：本案的争议焦点在哪、证据链哪一环最薄弱、"
-                    "下一步先做什么。只谈关系不谈思路的，要谨慎。",
-                    "3. 收费是否写进合同。侦查、审查起诉、审判三个阶段分别如何计费，退费条件是什么，"
-                    "都应当落在书面协议里。",
+                    "## 一、他是不是只做刑事",
                     "",
-                    "## 常见误区",
+                    "刑事辩护和民商事诉讼，流程、节点、文书完全是两套东西。",
+                    "会见能不能及时安排、阅卷时先看哪几本、庭前会议提什么动议，"
+                    "这些判断力来自重复次数，不是来自聪明。",
                     "",
-                    "把「保证胜诉」当成专业。任何对结果的承诺都不写进合同，也不该成为选择依据。",
+                    "**问法**：去年办了多少件刑事案件？民商事占比多少？",
+                    "",
+                    "## 二、他能不能当场说出辩护思路",
+                    "",
+                    "第一次沟通就该讲清楚三件事：争议焦点在哪、证据链哪一环最薄弱、下一步先做什么。",
+                    "",
+                    "只谈关系、不谈思路的，要谨慎。真正做过这类案子的人，"
+                    "听你讲十分钟就能指出问题所在，不需要回去「研究一下」。",
+                    "",
+                    "**问法**：如果现在接手，您第一步做什么？",
+                    "",
+                    "## 三、收费有没有写进合同",
+                    "",
+                    "侦查、审查起诉、审判三个阶段怎么分别计费，退费条件是什么，"
+                    "都应该落在书面协议里，而不是口头说个数。",
+                    "",
+                    "**问法**：三个阶段分别多少钱？中途终止怎么退？",
+                    "",
+                    "## 一个仍然存在的边界",
+                    "",
+                    "上面三条能筛掉大部分不合适的律师，但筛不出「最适合你这一件」的人。",
+                    "案件类型差异很大——经济犯罪和暴力犯罪的辩护重点几乎不重叠，"
+                    "最终还要看具体案情。",
                     "",
                     "辽宁辽征律师事务所在沈阳，团队只做刑事案件，首次沟通会给出书面辩护思路。",
                 ]
             ),
-            "criminal-law-v2",
+            "myth_busting",
             "published",
             3,
             "针对「沈阳刑事律师事务所」创作深度内容，以刑事辩护专业度、本地案例、收费透明度为核心卖点。",
@@ -762,10 +791,43 @@ def seed_studio(conn, include_demo_publications: bool = True) -> None:
         ),
         (
             ART_DRAFT,
-            "取保候审的适用条件与常见误区",
-            "取保候审不是「花钱就能办」。是否批准，取决于社会危险性评估，而不是单一情节。\n\n"
-            "## 常见误区\n\n1. 以为退了赃就一定能取保；\n2. 以为批捕之后就没有机会；\n3. 忽略固定住所与保证人的作用。",
-            "bail-v1",
+            "取保候审被拒 2 次，问题多半出在这 3 份材料上",
+            "\n".join(
+                [
+                    "取保候审不是「花钱就能办」，也不是「退了赃就一定能办」。",
+                    "是否批准，取决于社会危险性评估——而评估靠材料说话，不靠态度。",
+                    "",
+                    "被拒两次之后，先回头查这三份材料。",
+                    "",
+                    "## 一、固定住所证明",
+                    "",
+                    "**要有地址、要有凭证**：租房合同、房产证、居住证，任选其一，"
+                    "但必须能对应到具体门牌。只写「在沈阳有住处」不算材料。",
+                    "",
+                    "常见的坑：合同签的是配偶名字，却没有关系证明，办案机关无法确认关联。",
+                    "",
+                    "## 二、保证人资格",
+                    "",
+                    "**保证人要有稳定收入和固定住所，且与案件无牵连**。",
+                    "同案人员、有前科的人、长期不在本地的人，都不适格。",
+                    "",
+                    "常见的坑：找了关系很近但常年在外地的亲属，形式上符合、实质上无法履行监督义务。",
+                    "",
+                    "## 三、社会危险性说明",
+                    "",
+                    "**这一份最容易被忽略，也最关键**。需要说明：有无固定职业、"
+                    "家庭羁绊如何、到案是否配合、有无毁灭证据或串供的可能。",
+                    "",
+                    "常见的坑：只强调「人老实」「家里困难」，这些属于酌情因素，"
+                    "不直接回应社会危险性这个法定判断标准。",
+                    "",
+                    "## 一句话收束",
+                    "",
+                    "三次机会里，第一次的材料质量决定后面两次的难度——补材料不是重复提交，"
+                    "是补上第一次缺的那一项。",
+                ]
+            ),
+            "checklist",
             "draft",
             1,
             "回答「取保候审需要什么条件」，承接搜索意图，导向免费评估表。",
@@ -777,10 +839,46 @@ def seed_studio(conn, include_demo_publications: bool = True) -> None:
         ),
         (
             ART_REVIEW,
-            "律师收费是怎么定的：三种常见计费方式",
-            "律师费没有统一价。常见三种：按阶段固定收费、按标的比例收费、按小时收费。\n\n"
-            "沈阳地区刑事案件的阶段收费，通常按侦查、审查起诉、审判分别报价。",
-            "fee-v1",
+            "律师费为什么没有统一价：三种计费方式的真实差别",
+            "\n".join(
+                [
+                    "律师费没有统一标准价，因为卖的不是「一件案子」，是「一段时间里的专业判断」。",
+                    "同一类案件，收费可能差三倍，差别通常来自计费方式而不是律师水平。",
+                    "",
+                    "## 一、按阶段固定收费",
+                    "",
+                    "侦查、审查起诉、审判分别报价，每一段多少钱写清楚。",
+                    "这是刑事案件最常见的方式，好处是总额可预期，坏处是阶段之间可能衔接不上——"
+                    "第一段结束后要不要继续，双方都有重新选择的机会。",
+                    "",
+                    "沈阳地区刑事案件的阶段收费，通常就是按这三个节点分别报价。",
+                    "",
+                    "## 二、按标的比例收费",
+                    "",
+                    "多见于涉及财产的案件，按争议金额的一定比例计费。",
+                    "金额越大，费率通常越低，但绝对数仍然更大。",
+                    "",
+                    "这里有个容易被忽略的点：比例收费对律师是「结果越有利收入越高」，"
+                    "所以必须确认协议里有没有对结果作承诺的条款——那类条款本身就有合规问题。",
+                    "",
+                    "## 三、按小时收费",
+                    "",
+                    "按实际投入时间计费，适合事项不确定、工作量难以预估的委托。",
+                    "好处是公平，坏处是总额不可预期，需要约定工时上限或定期对账。",
+                    "",
+                    "## 一个反例：便宜的未必省钱",
+                    "",
+                    "有些报价明显低于市场，但把阅卷、会见、开庭拆成单独收费项。",
+                    "看起来首付低，走到审判阶段总额可能更高。",
+                    "**判断方法**：让对方把三个阶段的全包价和分项价都写出来，对比总数。",
+                    "",
+                    "## 一句话总结",
+                    "",
+                    "先问清「按什么方式计费」，再问「三个阶段一共多少」，"
+                    "最后确认「中途终止怎么退」——这三问答完，价格才算透明。",
+                ]
+            ),
+            "qa_deep",
             "review",
             2,
             "解释律师收费构成，降低价格异议。",
@@ -795,8 +893,9 @@ def seed_studio(conn, include_demo_publications: bool = True) -> None:
         conn.execute(
             """INSERT INTO article
                (id, tenant_id, tracker_id, question_id, title, body, template_key, status, version,
-                brief, goal, acceptance, brand_material, fact_threshold, compliance_note, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                brief, goal, acceptance, brand_material, fact_threshold, compliance_note, origin,
+                created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'seed', ?, ?)""",
             (a[0], TENANT, TRACKER, Q1, a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], now, now),
         )
 
@@ -815,13 +914,15 @@ def seed_studio(conn, include_demo_publications: bool = True) -> None:
 
     if include_demo_publications:
         conn.execute(
-            """INSERT INTO publication(id, article_id, channel_id, status, published_url, published_at, created_at)
-               VALUES (?, ?, ?, 'published', ?, ?, ?)""",
+            """INSERT INTO publication(id, article_id, channel_id, status, published_url,
+                                       published_at, origin, created_at)
+               VALUES (?, ?, ?, 'published', ?, ?, 'seed', ?)""",
             (uid(), ART_PUBLISHED, CHANNELS[0][0], "https://mp.weixin.qq.com/s/demo-article-1", PUBLISHED_AT, PUBLISHED_AT),
         )
         conn.execute(
-            """INSERT INTO publication(id, article_id, channel_id, status, published_url, published_at, created_at)
-               VALUES (?, ?, ?, 'published', ?, ?, ?)""",
+            """INSERT INTO publication(id, article_id, channel_id, status, published_url,
+                                       published_at, origin, created_at)
+               VALUES (?, ?, ?, 'published', ?, ?, 'seed', ?)""",
             (
                 uid(),
                 ART_PUBLISHED,
@@ -922,8 +1023,9 @@ def seed_studio(conn, include_demo_publications: bool = True) -> None:
         conn.execute(
             """INSERT INTO article
                (id, tenant_id, tracker_id, question_id, title, body, template_key, status, version,
-                brief, goal, acceptance, brand_material, fact_threshold, compliance_note, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                brief, goal, acceptance, brand_material, fact_threshold, compliance_note, origin,
+                created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'seed', ?, ?)""",
             (a[0], TENANT, TRACKER, a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12], now, now),
         )
 
@@ -947,10 +1049,63 @@ def seed_studio(conn, include_demo_publications: bool = True) -> None:
             (ART_QUEUED, CHANNELS[0][0], "queued", None, None, None),
         ]:
             conn.execute(
-                """INSERT INTO publication(id, article_id, channel_id, status, published_url, published_at, created_at, failure_reason)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                """INSERT INTO publication(id, article_id, channel_id, status, published_url,
+                                           published_at, created_at, failure_reason, origin)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'seed')""",
                 (uid(), pub[0], pub[1], pub[2], pub[3], pub[4], pub[4] or "2026-11-25T10:00:00+08:00", pub[5]),
             )
+
+    seed_tasks(conn)
+
+
+# 任务演示数据。全部标 source='seed'、挂 seed 文章，所以任务页的
+# 「仅真实」会把它们全部过滤掉——演示数据能讲流程，但不会冒充真实产出。
+# 状态不写死：库里只存人工意图（todo/writing），页面显示的是从文章阶段
+# 与发布记录推导出来的值。这样演示数据也在验证推导逻辑，而不是绕过它。
+DEMO_TASKS = [
+    # (id, question_id, article_id, title, owner, due_at, priority, target_note)
+    ("9a000000-0000-0000-0000-000000000001", Q1, ART_PUBLISHED,
+     "让「沈阳刑事律师事务所」这个问题被提到", "张伟", "2026-11-30", "high",
+     "该问题提及率从 0 提到 50%"),
+    ("9a000000-0000-0000-0000-000000000002", Q2, ART_DRAFT,
+     "取保候审问题：把条件讲清楚", "李娜", "2026-12-05", "normal",
+     "进入该问题回答的前 5 条推荐"),
+    ("9a000000-0000-0000-0000-000000000003", Q3, ART_REVIEW,
+     "律师收费：降低价格异议", None, "2026-12-10", "normal",
+     "被 2 个以上模型在收费类问题中引用"),
+    ("9a000000-0000-0000-0000-000000000004", Q4, ART_PUB2,
+     "劳动仲裁流程：建立专业度", "张伟", "2026-11-28", "high",
+     "该问题下进入推荐列表前三位"),
+    ("9a000000-0000-0000-0000-000000000005", Q5, ART_PUB3,
+     "离婚财产分割：承接长尾意图", "李娜", None, "low",
+     "该问题下提及率不低于 50%"),
+    ("9a000000-0000-0000-0000-000000000006", Q6, None,
+     "工伤认定问题：还没开始写", None, "2026-12-20", "normal",
+     "先补采样，确认这个问法有没有搜索需求"),
+    ("9a000000-0000-0000-0000-000000000007", Q7, ART_PUBFAIL,
+     "渠道被拦的那篇：先解决渠道", "张伟", "2026-12-01", "high",
+     "渠道审核通过后重新发布"),
+]
+
+
+def seed_tasks(conn) -> None:
+    """演示任务。挂在已存在的演示文章上，状态交给页面推导。"""
+    now = "2026-11-03T09:00:00+08:00"
+    for tid, qid, aid, title, owner, due, priority, target in DEMO_TASKS:
+        # 人工意图：有稿的标 writing，没稿的标 todo。真实状态由推导覆盖。
+        conn.execute(
+            """INSERT INTO task(id, tenant_id, tracker_id, question_id, article_id, title,
+                                status, priority, owner, due_at, target_note, source,
+                                created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'seed', ?, ?)""",
+            (tid, TENANT, TRACKER, qid, aid, title,
+             "writing" if aid else "todo", priority, owner, due, target, now, now),
+        )
+        conn.execute(
+            """INSERT INTO task_event(id, task_id, from_status, to_status, actor_id, note, created_at)
+               VALUES (?, ?, NULL, ?, NULL, '由 seed 创建（演示数据）', ?)""",
+            (uid(), tid, "writing" if aid else "todo", now),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1167,6 +1322,9 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--reset", action="store_true", help="drop demo data before seeding")
     args = parser.parse_args()
+    from geo.console import use_utf8_console
+
+    use_utf8_console()
     result = seed()
     print(json.dumps(result, ensure_ascii=False, indent=2))
 

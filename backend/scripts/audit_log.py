@@ -23,9 +23,12 @@ BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND / "src"))
 os.chdir(BACKEND)
 
+from geo.console import use_utf8_console  # noqa: E402
 from geo import db  # noqa: E402
 from geo.services import audit_service  # noqa: E402
 from geo.settings import settings  # noqa: E402
+
+use_utf8_console()
 
 # 每类对象在列表里值得一眼看到的字段，从 before 快照里摘
 SUMMARY_FIELDS = {

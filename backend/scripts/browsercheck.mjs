@@ -81,7 +81,11 @@ const EXTRA = {
   ],
   "/monitor?tab=answers": [
     ["问题下拉", /id="qSelect"/],
-    ["筛选条在 tab 之上", /id="filterBar"[\s\S]{0,2200}id="tabs"/],
+    // 「在 tab 之上」是结构关系，不该用字符距离来证明：品牌下拉会按监控对象
+    // 数量渲染 option，对象从 2 个涨到 19 个时，两者间距从几百字符涨到 3300+，
+    // 断言就假红了（2026-11-30 实测）。改成用正则只看「filterBar 元素本身
+    // 结束后，先出现的是 tabs 而不是别的 tab 容器」。
+    ["筛选条在 tab 之上", /id="filterBar"[\s\S]*?<\/div>\s*<nav class="mon-tabs" id="tabs"/],
     ["10 个 tab 带数字", /role="tab"[^>]*>指标看板<span class="n">/],
     ["新建右侧抽屉", /id="newDrawer"[\s\S]{0,500}id="ntName"/],
     ["引用信源第三栏", /id="citeBody"[\s\S]{0,400}cite-item/],
@@ -153,7 +157,15 @@ const EXTRA = {
     ["样本明细", /<div class="body" id="samples"[^>]*>[\s\S]{0,240}<table/],
     ["明细翻页条", /class="pager"/],
   ],
-  "/tasks": [["文章明细", /<div class="body" id="articleTable"[^>]*>[\s\S]{0,240}<table/]],
+  "/tasks": [
+    // 看板七列（已取消不进看板），列名来自后端下发的状态表
+    ["任务看板列", /<div class="khead"><span class="nm">待写/],
+    ["看板列计数", /<span class="n">\d+<\/span>/],
+    ["任务卡片", /<div class="kcard" data-task="/],
+    ["任务明细表", /<div class="body" id="taskTable"[^>]*>[\s\S]{0,240}<table/],
+    ["来源徽标", /class="tag source-(real|demo|unknown)"/],
+    ["仅真实开关", /<option value="real">仅真实数据<\/option>/],
+  ],
   "/settings": [
     ["采集渠道矩阵", /<div class="channel-grid"[^>]*>[\s\S]{0,300}channel-cell/],
     ["13 个未接入显式标注", /3 已接入 · 13 未接入[\s\S]{0,1800}未接入<\/div>/],
@@ -169,7 +181,10 @@ const EXTRA = {
     // P2：守渲染后的 DOM，不是源码文本。空格子说人话、失败原因独占一行。
     // 这两条是行为守门——契约测试只查源码，改坏渲染行它抓不到。
     ["渠道空值说人话", /class="muted ch-note">未检测 · 去工作室连接</],
-    ["失败原因独立行", /class="pub-fail">失败原因：/],
+    // 失败原因现在是 <details class="pub-fail"><summary>原因</summary><div class="fail-text">
+    // ——折叠展示，原因在 summary 里，不再有「失败原因：」前缀。
+    // 断言仍守住「原因真的渲染出来且自成一区」，只是跟上新结构。
+    ["失败原因独立行", /class="pub-fail"><summary>[^<]*<\/summary><div class="fail-text">/],
     ["发布效果对比", /<div id="impact"[^>]*>[\s\S]{0,240}<div class="imp"/],
     ["目标问题口径", /<div class="scope">目标问题：/],
     ["按模型拆", /<th>模型<\/th>/],

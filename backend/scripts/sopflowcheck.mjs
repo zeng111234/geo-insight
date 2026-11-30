@@ -5,7 +5,10 @@
 const BASE = process.env.GEO_BASE || "http://127.0.0.1:8151";
 const PASSWORD = process.env.GEO_PASSWORD || "admin123";
 const EMAIL = process.env.GEO_EMAIL || "admin";
-const TRACKER = process.env.GEO_TRACKER || "d3aae9ce-cb61-468a-9ab2-51d2f4d28bf1";
+// 默认对象回退到演示对象 11111111-...：原来写死 d3aae9ce-... 是旧演示库的 id，
+// 在真实库/新 seed 库里都不存在，脚本会连锁报一串 HTTP 404（看着像接口坏了）。
+// 要测别的对象就显式传 GEO_TRACKER=<id>。
+const TRACKER = process.env.GEO_TRACKER || "11111111-1111-1111-1111-111111111111";
 
 const results = [];
 const check = (ok, label, extra = "") => {
@@ -55,8 +58,14 @@ try {
   }
 
   // ② AI 生成草稿（SOP 第二步，真调 LLM）
+  // 接口要求带 question_id（写作主题 + 发布后归因依据），缺了返回 400
+  // QUESTION_REQUIRED。原来只传 reference，接口收紧后这里必红。
+  const qlist = await (await req(`/v1/trackers/${TRACKER}/questions`)).json();
+  const sopQ = (qlist.items || []).find((q) => q.tier === "core") || (qlist.items || [])[0];
+  check(!!sopQ, "② 取到可用问题", sopQ ? sopQ.id : "无问题");
   const gen = await req(`/v1/trackers/${TRACKER}/articles/generate`, {
-    method: "POST", headers: jsonHeaders(), body: JSON.stringify({ reference: "" }),
+    method: "POST", headers: jsonHeaders(),
+    body: JSON.stringify({ question_id: sopQ && sopQ.id, reference: "" }),
   });
   check(gen.status === 201, "② AI生成 201", `HTTP ${gen.status}`);
   const article = await gen.json();

@@ -29,6 +29,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend" / "src"))
+from geo.console import use_utf8_console
+
+use_utf8_console()
 
 OK, WARN, FAIL = "OK", "WARN", "FAIL"
 _rows: list[tuple[str, str, str]] = []
@@ -44,18 +47,43 @@ def stray_verdict(db_path: Path, stray: Path) -> tuple[str, str, str]:
     三种情况分清楚：
     - 没有分叉文件，或它其实就是当前库（同一路径的不同写法）→ OK
     - 分叉文件是 0 字节（连上没写过留下的空壳）→ WARN，说清可以直接删
-    - 分叉文件有内容 → WARN「数据库分叉」，让人确认哪份最新，不能含糊
+    - 分叉文件有内容 → WARN「数据库分叉」，并按时间戳指出哪份是遗留物
     """
     if not stray.is_file() or stray.resolve() == db_path.resolve():
         return OK, "数据库位置", str(db_path)
     if stray.stat().st_size == 0:
         return WARN, "数据库", "backend/geo.db 是个空文件（0 字节），可以直接删掉"
+    # 两份都有内容时，光说"确认哪份最新"等于把判断推回给人。这里直接比时间戳：
+    # 服务永远只读写根目录那份（settings.database_path 是绝对路径），所以
+    # 分叉库更旧就是可以删的遗留物；更反而说明有人还在按 cwd 建库，要警告。
+    try:
+        stray_mtime = stray.stat().st_mtime
+        main_mtime = db_path.stat().st_mtime
+    except OSError:
+        stray_mtime = main_mtime = 0.0
+    if stray_mtime < main_mtime:
+        return (
+            WARN,
+            "数据库分叉",
+            f"backend/geo.db 是旧库（比 {db_path.name} 旧 {_fmt_age(main_mtime - stray_mtime)}，"
+            f"服务只读写 {db_path.name}）：确认里面没有独有数据后删掉它",
+        )
     return (
         WARN,
         "数据库分叉",
-        "backend/geo.db 也有内容：老版本按 cwd 建库留下的。确认哪份是最新后删掉另一份，"
-        "否则换启动方式会看到不同数据",
+        f"backend/geo.db 比 {db_path.name} 还新：说明有进程仍在按 cwd 建库，"
+        f"先确认哪份是最新，别直接删",
     )
+
+
+def _fmt_age(seconds: float) -> str:
+    """把秒差说成人话，避免在提示里出现 1234567.89 这种看不懂的数。"""
+    seconds = abs(seconds)
+    if seconds < 3600:
+        return f"{int(seconds // 60)} 分钟"
+    if seconds < 86400:
+        return f"{seconds / 3600:.1f} 小时"
+    return f"{seconds / 86400:.1f} 天"
 
 
 # ---- 服务器就绪判据（纯函数，便于测试；--server 才跑）----
@@ -127,11 +155,14 @@ def disk_verdict(free_gb: float, minimum_gb: float = 1.0, comfortable_gb: float 
 
 def check_python() -> None:
     v = sys.version_info
-    if v >= (3, 10):
+    if v >= (3, 11):
         record(OK, "Python 版本", f"{v.major}.{v.minor}.{v.micro}")
     else:
-        # 代码里用了 `str | None` 这类 3.10 语法，3.9 会在导入时就 SyntaxError
-        record(FAIL, "Python 版本", f"{v.major}.{v.minor} 太低，需要 3.10+")
+        # 下限是 3.11 而不是 3.10：`geo.domain.enums` 用 `from enum import StrEnum`，
+        # 而 StrEnum 是 3.11 才进标准库的。3.10 上 `str | None` 这类语法能过，
+        # 但导入 enums 就 ImportError——旧检查按 3.10 放行，结果是自检报 OK、
+        # 启动直接崩在 import，最难排查的一种组合。
+        record(FAIL, "Python 版本", f"{v.major}.{v.minor} 太低，需要 3.11+（3.12 最佳）")
 
 
 def check_core_deps() -> None:

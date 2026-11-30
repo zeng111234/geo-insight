@@ -29,7 +29,10 @@ BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND / "src"))
 os.chdir(BACKEND)
 
+from geo.console import use_utf8_console  # noqa: E402
 from geo.settings import settings  # noqa: E402
+
+use_utf8_console()
 
 # 文档承诺值。出处写在旁边，改承诺就改这里，别散落在判断里。
 PROMISES = {

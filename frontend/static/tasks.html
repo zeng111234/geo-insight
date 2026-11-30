@@ -9,15 +9,40 @@
 <script src="/static/app.js"></script>
 <title>GEO Insight · 优化任务</title>
 <style>
-  .kanban { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: stretch; }
-  @media (max-width: 980px) { .kanban { grid-template-columns: 1fr; } }
-  .kcol { min-height: 120px; display: flex; flex-direction: column; }
-  .kcol > .badge { margin-left: auto; }
-  .kcard { border: 1px solid var(--border); border-radius: 8px; padding: 10px 11px; margin: 10px; background: var(--subtle); flex: none; }
-  .kcard .t { font-size: 12.5px; font-weight: 500; margin-bottom: 7px; }
-  .kcard .m { display: flex; flex-wrap: wrap; gap: 6px; font-size: var(--fs-caption); color: var(--muted); }
-  .pub-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 14px; border-bottom: 1px solid var(--border); }
-  .pub-row:last-child { border-bottom: none; }
+  /* 看板：列数固定 7（待写/写作中/待审/发布中/观察中/受阻/已结案），
+     窄屏横向滚动而不是挤成一列——列是状态，挤掉一列就等于藏了一个状态。 */
+  .kanban { display: grid; grid-template-columns: repeat(7, minmax(210px, 1fr)); gap: 12px; align-items: stretch; overflow-x: auto; padding-bottom: 4px; }
+  @media (max-width: 1180px) { .kanban { grid-template-columns: repeat(4, minmax(210px, 1fr)); } }
+  @media (max-width: 760px) { .kanban { grid-template-columns: repeat(2, minmax(180px, 1fr)); } }
+  .kcol { min-height: 140px; display: flex; flex-direction: column; }
+  .kcol > .khead { display: flex; align-items: center; gap: 6px; padding: 10px 12px 8px; border-bottom: 1px solid var(--border); }
+  .kcol > .khead .nm { font-size: var(--fs-meta); color: var(--text-strong); font-weight: 500; }
+  .kcol > .khead .n { margin-left: auto; font-size: var(--fs-caption); color: var(--muted); font-variant-numeric: tabular-nums; }
+  .kcard { border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; margin: 8px; background: var(--subtle); cursor: pointer; }
+  .kcard:hover { border-color: var(--accent-weak); }
+  .kcard .t { font-size: var(--fs-meta); font-weight: 500; margin-bottom: 6px; line-height: 1.45; }
+  .kcard .m { display: flex; flex-wrap: wrap; gap: 5px; font-size: var(--fs-caption); color: var(--muted); align-items: center; }
+  .kcard .due { font-variant-numeric: tabular-nums; }
+  .kcard .due.soon { color: var(--amber-ink); }
+  .kcard .due.overdue { color: var(--red-ink); font-weight: 600; }
+
+  /* 数据构成横幅：只有含演示数据时出现，不常驻 */
+  .prov-banner { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+  /* 抽屉里的区块 */
+  .task-sec { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 12px; }
+  .task-sec:first-child { border-top: none; padding-top: 0; margin-top: 0; }
+  .task-sec .k { font-size: var(--fs-caption); color: var(--muted); margin-bottom: 6px; }
+  .task-kv { display: grid; grid-template-columns: 76px 1fr; gap: 6px 10px; font-size: var(--fs-meta); }
+  .task-kv .k { color: var(--muted); }
+  .stage-mini { display: flex; gap: 3px; margin-top: 6px; }
+  .stage-mini i { flex: 1; height: 4px; border-radius: 2px; background: var(--border); }
+  .stage-mini i.done { background: var(--green-ink); }
+  .stage-mini i.active { background: var(--accent-ink); }
+  .tl { font-size: var(--fs-label); line-height: 1.9; }
+  .tl .row { display: flex; gap: 8px; }
+  .tl .row .w { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .adv-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 </style>
 </head>
 <body>
@@ -25,109 +50,482 @@
   <main>
     <header class="top">
       <h1>优化任务</h1>
-      <span class="sub">文章从草稿到发布的进度，以及发布记录</span>
+      <span class="sub">哪些优化在做、卡在谁手上、值不值得继续</span>
       <span class="spacer"></span>
       <select id="tracker" aria-label="监控对象"></select>
+      <select id="dataScope" aria-label="数据范围">
+        <option value="all">全部数据</option>
+        <option value="real">仅真实数据</option>
+      </select>
+      <input id="q" type="search" placeholder="搜任务或问题" aria-label="搜索任务" />
       <button id="load" class="primary">刷新</button>
-      <a class="btn" href="/studio">进入工作室 →</a>
+      <button id="newTask">+ 新建任务</button>
     </header>
     <div class="content">
-      <div class="notice">发布走<strong>真实链路</strong>（浏览器自动化，决策 011）：渠道连接与发布发起都在内容工作室，此处跟踪六阶段进度与发布结果。</div>
-      <div class="kanban" id="kanban"><div class="empty">加载中…</div></div>
-      <div class="panel" id="publications" style="margin-top:14px">
-        <h2>发布记录 <span class="badge" id="pubMeta">—</span></h2>
-        <div id="pubs"></div>
+      <div id="provBanner"></div>
+
+      <div class="notice">
+        任务≠文章：任务回答「让哪个问题被提到」，文章是它的产物。
+        状态由<strong>文章阶段与发布记录自动推导</strong>，不需要手工维护；
+        点卡片看详情、推进阶段或结案。
       </div>
+
+      <div class="kanban" id="kanban"><div class="empty">加载中…</div></div>
+
       <div class="panel" style="margin-top:14px">
-        <h2>文章明细 <span class="badge" id="articleMeta">—</span></h2>
-        <div class="body" id="articleTable"><div class="empty">加载中…</div></div>
+        <h2>任务明细 <span class="badge" id="taskMeta">—</span></h2>
+        <div class="body" id="taskTable"><div class="empty">加载中…</div></div>
       </div>
     </div>
   </main>
 </div>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <header>
+    <h3 id="drawerTitle">任务</h3>
+    <span class="sub" id="drawerSub"></span>
+    <span class="spacer"></span>
+    <button class="ghost small" id="drawerClose">关闭</button>
+  </header>
+  <div class="drawer-body" id="drawerBody"></div>
+</aside>
+
 <script>
 (function () {
   var G = window.GEO, $ = G.$, esc = G.esc;
-  var COLS = [
-    { key: "draft", name: "草稿", tag: "" },
-    { key: "review", name: "待审", tag: "warn" },
-    { key: "published", name: "已发布", tag: "ok" }
-  ];
-  // 真实浏览器发布器执行的状态；不叫「演示态」也不吹「已发布」——
-  // 库里 published 多为种子假链接，有效回链按 URL 另判（见下）。
-  var PUB_TEXT = { queued: "待发布", published: "已发布", failed: "失败", blocked: "被平台拦截" };
-  // 只有 http(s) 且不是种子 demo-article 假链的才算有效回链。
-  function isValidUrl(u) {
-    return typeof u === "string" && /^https?:\/\//i.test(u) && !/demo-article/i.test(u);
-  }
-  var STATUS_TEXT = { draft: "草稿", review: "待审", published: "已发布" };
 
-  function renderArticles(items) {
-    $("articleMeta").textContent = items.length + " 篇";
-    if (!items.length) { $("articleTable").innerHTML = G.empty("还没有文章，可在内容工作室新建"); return; }
-    $("articleTable").innerHTML = '<div class="table-wrap"><table><thead><tr><th>标题</th><th>状态</th>' +
-      '<th class="num">版本</th><th class="num">事实核实</th><th>优化目标</th>' +
-      '<th class="num">发布记录</th><th class="nowrap">更新时间</th></tr></thead><tbody>' +
-      items.map(function (a) {
-        var pending = a.fact_pending || 0, done = (a.fact_total || 0) - pending;
-        return "<tr><td>" + esc(a.title) + "</td><td>" +
-          '<span class="tag ' + (a.status === "published" ? "ok" : a.status === "review" ? "warn" : "") + '">' +
-          esc(STATUS_TEXT[a.status] || a.status) + "</span></td>" +
-          '<td class="num">v' + G.num(a.version) + "</td>" +
-          '<td class="num">' + (pending ? '<span class="tag warn">' + done + " / " + G.num(a.fact_total) + "</span>"
-                                  : '<span class="tag ok">' + done + " / " + G.num(a.fact_total) + "</span>") + "</td>" +
-          '<td class="muted" title="' + esc(a.goal || "") + '">' + esc((a.goal || "—").slice(0, 34)) +
-          ((a.goal || "").length > 34 ? "…" : "") + "</td>" +
-          '<td class="num">' + G.num(a.publication_total) + "</td>" +
-          '<td class="nowrap">' + esc((a.updated_at || "").slice(0, 16).replace("T", " ")) + "</td></tr>";
-      }).join("") + "</tbody></table></div>" +
-      '<div class="notice" style="margin-top:10px">「事实核实」为已确认 / 事实总数；待核实的条目会在内容工作室标出，未核实不进入发布态。</div>';
+  // 状态文案与顺序由后端下发（domain/task_status.py 是唯一口径），
+  // 前端不写死中文，避免两处各写一份漂移。
+  var state = {
+    tracker: "",
+    dataScope: "all",
+    q: "",
+    columns: [],
+    items: [],
+    current: null,
+    provenance: {},
+    observeDays: 14
+  };
+
+  var PROV_TEXT = { real: "真实", demo: "演示", unknown: "来源未知", none: "尚无产出" };
+  var PROV_CLASS = { real: "source-real", demo: "source-demo", unknown: "source-unknown", none: "source-demo" };
+  var PRIORITY_TEXT = { high: "高", normal: "中", low: "低" };
+  var VERDICT_TEXT = { proved: "已证明有效", not_proved: "未证明有效", abandoned: "主动放弃" };
+  // 推进按钮的措辞：从当前状态到目标状态是一个动作，不是「改成某状态」
+  var ADV_TEXT = {
+    writing: "开始写稿", review: "提交审核", publishing: "去发布",
+    observing: "确认已发布", blocked: "标记受阻", closed: "结案", cancelled: "取消任务",
+    todo: "退回待写"
+  };
+
+  function fmtDate(s) { return s ? String(s).slice(0, 16).replace("T", " ") : "—"; }
+  function todayStr() {
+    var d = new Date();
+    var p = function (n) { return (n < 10 ? "0" : "") + n; };
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
+  }
+  function dueClass(due) {
+    if (!due) return "";
+    var today = todayStr();
+    if (due < today) return " overdue";
+    // 3 天内到期算「快到期」，让运营一眼看到要压的活
+    var soon = new Date(today);
+    soon.setDate(soon.getDate() + 3);
+    var p = function (n) { return (n < 10 ? "0" : "") + n; };
+    var limit = soon.getFullYear() + "-" + p(soon.getMonth() + 1) + "-" + p(soon.getDate());
+    return due <= limit ? " soon" : "";
   }
 
-  function card(a) {
-    return '<div class="kcard"><div class="t"><a class="plain" href="/studio">' + esc(a.title) + "</a></div>" +
-      '<div class="m"><span class="tag">v' + G.num(a.version) + "</span>" +
-      (a.fact_pending ? '<span class="tag warn">待核实 ' + G.num(a.fact_pending) + "</span>"
-                      : '<span class="tag ok">事实已确认</span>') +
-      "<span>发布 " + G.num(a.publication_total) + " 条</span></div></div>";
+  function provTag(kind) {
+    var k = kind || "unknown";
+    return '<span class="tag ' + (PROV_CLASS[k] || "source-unknown") + '">' +
+      esc(PROV_TEXT[k] || k) + "</span>";
   }
+
+  // ---- 看板 -------------------------------------------------------------
+
+  function card(t) {
+    var prov = t.provenance || {};
+    var due = t.due_at ? '<span class="due' + dueClass(t.due_at) + '">' + esc(t.due_at) + " 截止</span>" : "";
+    var owner = t.owner ? '<span>' + esc(t.owner) + "</span>" : '<span class="muted">未指派</span>';
+    var pubs = t.publications || {};
+    var pubText = pubs.published ? "已发 " + pubs.published : (pubs.total ? "发布 " + pubs.total : "未发布");
+    return '<div class="kcard" data-task="' + esc(t.id) + '">' +
+      '<div class="t">' + esc(t.title) + "</div>" +
+      '<div class="m">' + provTag(prov.kind) + owner + due +
+      (t.priority === "high" ? '<span class="tag bad">高优先</span>' : "") +
+      "</div>" +
+      '<div class="m" style="margin-top:5px"><span>' + esc(pubText) + "</span>" +
+      (t.article ? '<span>v' + G.num(t.article.version) + "</span>" : "") +
+      "</div></div>";
+  }
+
+  function renderKanban() {
+    var by = {};
+    state.items.forEach(function (t) { (by[t.status] = by[t.status] || []).push(t); });
+    var cols = state.columns.length ? state.columns : [];
+    if (!cols.length) { $("kanban").innerHTML = G.empty("暂无任务状态数据"); return; }
+    $("kanban").innerHTML = cols.map(function (c) {
+      var list = by[c.key] || [];
+      return '<div class="panel kcol"><div class="khead"><span class="nm">' + esc(c.label) +
+        '</span><span class="n">' + G.num(c.count) + "</span></div>" +
+        (list.length ? list.map(card).join("") : G.empty("暂无")) + "</div>";
+    }).join("");
+    Array.prototype.forEach.call(document.querySelectorAll(".kcard"), function (el) {
+      el.addEventListener("click", function () { openTask(el.dataset.task); });
+    });
+  }
+
+  // ---- 明细表 -----------------------------------------------------------
+
+  function renderTable() {
+    $("taskMeta").textContent = state.items.length + " 条";
+    if (!state.items.length) {
+      $("taskTable").innerHTML = G.empty(
+        state.dataScope === "real"
+          ? "当前对象还没有真实任务。切回「全部数据」可以看演示任务的流程，或去优化机会挑一个问题生成任务。"
+          : "还没有任务。去「优化机会」挑一个值得写的问题，点「生成任务」；或点右上角「+ 新建任务」。"
+      );
+      return;
+    }
+    var pg = G.pagerSlice("tasks", state.items, function () { renderTable(); });
+    $("taskTable").innerHTML = '<div class="table-wrap"><table><thead><tr>' +
+      "<th>任务</th><th>问题</th><th>状态</th><th>负责人</th><th>截止</th>" +
+      '<th class="num">阶段</th><th class="num">发布</th><th>来源</th></tr></thead><tbody>' +
+      pg.slice.map(function (t) {
+        var a = t.article;
+        var stage = a && a.stage ? a.stage : (a ? "已建稿" : "无稿");
+        return '<tr data-task="' + esc(t.id) + '" style="cursor:pointer">' +
+          "<td>" + esc(t.title) + "</td>" +
+          '<td class="muted">' + esc((t.question_text || "—").slice(0, 28)) + "</td>" +
+          '<td><span class="tag">' + esc(t.status_label) + "</span>" +
+          (t.status_overridden ? ' <span class="tag warn" title="人工设定为「' +
+            esc(t.manual_status) + "」，但数据已经推进，显示以数据为准\">数据优先</span>" : "") + "</td>" +
+          "<td>" + esc(t.owner || "—") + "</td>" +
+          '<td class="nowrap">' + esc(t.due_at || "—") + "</td>" +
+          '<td class="num">' + esc(stage) + "</td>" +
+          '<td class="num">' + G.num(t.publications.published) + " / " + G.num(t.publications.total) + "</td>" +
+          "<td>" + provTag((t.provenance || {}).kind) + "</td></tr>";
+      }).join("") + "</tbody></table></div>" + pg.nav +
+      '<div class="notice" style="margin-top:10px">「阶段」读文章的六阶段流水线；' +
+      "「发布」是已发布 / 全部发布记录。状态由这两者推导，不需要手工维护。</div>";
+    Array.prototype.forEach.call(document.querySelectorAll("#taskTable tbody tr"), function (tr) {
+      tr.addEventListener("click", function () { openTask(tr.dataset.task); });
+    });
+  }
+
+  // ---- 数据构成横幅 -----------------------------------------------------
+
+  function renderProv() {
+    var p = state.provenance || {};
+    var demo = (p.seed || 0) + (p.demo || 0);
+    var real = (p.real || 0) + (p.manual || 0) + (p.ai || 0) + (p.import || 0);
+    var unknown = p.unknown || 0;
+    var none = p.none || 0;
+    if (!demo && !unknown) { $("provBanner").innerHTML = ""; return; }
+    var parts = [];
+    if (real) parts.push("真实 " + real + " 个");
+    if (demo) parts.push("演示 " + demo + " 个");
+    if (unknown) parts.push("来源未知 " + unknown + " 个");
+    if (none) parts.push("尚无产出 " + none + " 个");
+    $("provBanner").innerHTML = '<div class="panel"><div class="body prov-banner">' +
+      '<span class="tag warn">数据构成</span>' +
+      "<span>当前 " + parts.join(" · ") + "。</span>" +
+      (demo ? '<span class="muted">演示数据用来走通流程，不代表真实效果；切「仅真实数据」只看真做过的。</span>' : "") +
+      (unknown ? '<span class="muted">历史文章无法判定来源（升级前建的），重置演示库后新数据会正确标注。</span>' : "") +
+      "</div></div>";
+  }
+
+  // ---- 抽屉 -------------------------------------------------------------
+
+  function openDrawer(title, sub, html) {
+    $("drawerTitle").textContent = title;
+    $("drawerSub").textContent = sub || "";
+    $("drawerBody").innerHTML = html;
+    $("drawer").classList.add("show");
+    $("scrim").classList.add("show");
+    $("drawer").setAttribute("aria-hidden", "false");
+  }
+  function closeDrawer() {
+    $("drawer").classList.remove("show");
+    $("scrim").classList.remove("show");
+    $("drawer").setAttribute("aria-hidden", "true");
+    state.current = null;
+  }
+
+  function stageMini(a) {
+    var keys = ["research", "evidence", "draft", "review", "channel", "publish"];
+    var labels = ["信源", "证据", "正文", "审核", "渠道稿", "发布"];
+    var cur = a && a.stage ? keys.indexOf(a.stage) : -1;
+    return '<div class="stage-mini" title="六阶段流水线">' + keys.map(function (k, i) {
+      var cls = cur < 0 ? "" : (i < cur ? "done" : (i === cur ? "active" : ""));
+      return '<i class="' + cls + '" title="' + labels[i] + '"></i>';
+    }).join("") + "</div>";
+  }
+
+  function renderTaskDetail(t) {
+    var a = t.article;
+    var pubs = t.publications || {};
+    var prov = t.provenance || {};
+    var html = "";
+
+    html += '<div class="task-sec"><div class="task-kv">' +
+      '<div class="k">状态</div><div><span class="tag">' + esc(t.status_label) + "</span>" +
+      (t.status_overridden ? ' <span class="tag warn">人工设定为「' + esc(t.manual_status) +
+        "」，数据已推进，显示以数据为准</span>" : "") + "</div>" +
+      '<div class="k">问题</div><div>' + esc(t.question_text || "—") + "</div>" +
+      '<div class="k">负责人</div><div>' + esc(t.owner || "未指派") + "</div>" +
+      '<div class="k">截止</div><div class="' + (dueClass(t.due_at) ? "due" + dueClass(t.due_at) : "") +
+        '">' + esc(t.due_at || "—") + "</div>" +
+      '<div class="k">优先级</div><div>' + esc(PRIORITY_TEXT[t.priority] || t.priority) + "</div>" +
+      '<div class="k">目标</div><div>' + esc(t.target_note || "—") + "</div>" +
+      '<div class="k">来源</div><div>' + provTag(prov.kind) +
+        (t.source === "opportunity" ? ' <span class="tag">机会转任务</span>' : "") + "</div>" +
+      "</div>";
+
+    if (t.source_snapshot && t.source_snapshot.score !== undefined) {
+      var snap = t.source_snapshot;
+      html += '<div class="k" style="margin-top:8px">转任务时的机会分快照（口径会变，快照不跟着变）</div>' +
+        '<div class="muted">分数 ' + esc(String(snap.score)) + " · 提及率 " +
+        esc(snap.own_rate === null || snap.own_rate === undefined ? "—" : (snap.own_rate * 100).toFixed(1) + "%") +
+        " · 竞品在场 " + esc(snap.competitor_rate === null || snap.competitor_rate === undefined
+          ? "—" : (snap.competitor_rate * 100).toFixed(1) + "%") + "</div>";
+    }
+    html += "</div>";
+
+    // 推进动作：按后端下发的 allowed_transitions 出按钮，前端不自己判断合法性
+    html += '<div class="task-sec"><div class="k">推进</div>';
+    var acts = (t.allowed_transitions || []).filter(function (s) { return s !== "cancelled"; });
+    if (acts.length) {
+      html += '<div class="adv-row">' + acts.map(function (s) {
+        return '<button class="small" data-adv="' + esc(s) + '">' +
+          esc(ADV_TEXT[s] || s) + "</button>";
+      }).join("") + "</div>";
+    } else {
+      html += '<div class="muted">当前状态没有可推进的下一步。</div>';
+    }
+    if ((t.allowed_transitions || []).indexOf("cancelled") >= 0) {
+      html += '<div class="adv-row"><button class="small ghost" data-adv="cancelled">取消任务</button></div>';
+    }
+    html += "</div>";
+
+    // 文章与阶段
+    html += '<div class="task-sec"><div class="k">文章与阶段</div>';
+    if (a) {
+      html += '<div class="task-kv">' +
+        '<div class="k">标题</div><div>' + esc(a.title || "—") + "</div>" +
+        '<div class="k">版本</div><div>v' + G.num(a.version) + "</div>" +
+        '<div class="k">事实核实</div><div>' +
+          G.num(a.fact_total - a.fact_pending) + " / " + G.num(a.fact_total) +
+          (a.fact_pending ? ' <span class="tag warn">待核实 ' + G.num(a.fact_pending) + "</span>"
+                          : ' <span class="tag ok">已确认</span>') + "</div>" +
+        "</div>" + stageMini(a) +
+        '<div class="adv-row"><a class="btn small" href="/studio?tracker=' +
+          encodeURIComponent(state.tracker) + "&article=" + encodeURIComponent(a.id) +
+          '">去工作室 →</a></div>';
+    } else {
+      html += '<div class="muted">还没有稿子。</div>' +
+        '<div class="adv-row"><a class="btn small primary" href="/studio?tracker=' +
+          encodeURIComponent(state.tracker) + (t.question_id ? "&question=" + encodeURIComponent(t.question_id) : "") +
+          "&task=" + encodeURIComponent(t.id) + '">去写这篇 →</a></div>';
+    }
+    html += "</div>";
+
+    // 发布记录摘要（明细归 /publish，这里只给状态，不重复渲染整表）
+    html += '<div class="task-sec"><div class="k">发布</div>';
+    if (pubs.total) {
+      var counts = {};
+      (pubs.statuses || []).forEach(function (s) { counts[s] = (counts[s] || 0) + 1; });
+      html += '<div class="task-kv"><div class="k">记录</div><div>' + G.num(pubs.total) + " 条（已发布 " +
+        G.num(pubs.published) + "）</div>";
+      html += '<div class="k">状态</div><div>' + Object.keys(counts).map(function (s) {
+        return '<span class="tag">' + esc(s) + " × " + counts[s] + "</span>";
+      }).join(" ") + "</div>";
+      if (pubs.first_published_at) {
+        html += '<div class="k">首次发布</div><div>' + esc(fmtDate(pubs.first_published_at)) + "</div>";
+      }
+      if (t.observation && t.observation.ends_on) {
+        html += '<div class="k">观察期</div><div>' + esc(t.observation.ends_on) +
+          (t.observation.complete ? ' <span class="tag ok">已满，可结案</span>'
+                                  : ' <span class="tag">未满 ' + G.num(t.observation.days) + " 天</span>") +
+          "</div>";
+      }
+      html += "</div>";
+      html += '<div class="adv-row"><a class="btn small" href="/publish?tracker=' +
+        encodeURIComponent(state.tracker) + '">去任务发布看明细 →</a></div>';
+    } else {
+      html += '<div class="muted">还没有发布记录。发布走真实链路（浏览器自动化），在内容工作室发起。</div>';
+    }
+    html += "</div>";
+
+    // 结案结论
+    if (t.close_verdict) {
+      html += '<div class="task-sec"><div class="k">结案结论</div><div>' +
+        esc(VERDICT_TEXT[t.close_verdict] || t.close_verdict) +
+        (t.closed_at ? ' <span class="muted">' + esc(fmtDate(t.closed_at)) + "</span>" : "") +
+        "</div></div>";
+    }
+
+    // 时间线
+    if (t.events && t.events.length) {
+      html += '<div class="task-sec"><div class="k">流转记录（为什么卡在这里）</div><div class="tl">' +
+        t.events.map(function (e) {
+          return '<div class="row"><span class="w">' + esc(fmtDate(e.created_at)) + "</span>" +
+            "<span>" + esc(e.from_label ? e.from_label + " → " + e.to_label : e.to_label) +
+            (e.note ? ' <span class="muted">' + esc(e.note) + "</span>" : "") + "</span></div>";
+        }).join("") + "</div></div>";
+    }
+
+    return html;
+  }
+
+  async function openTask(id) {
+    try {
+      var t = await G.get("/tasks/" + encodeURIComponent(id));
+      state.current = t;
+      openDrawer(t.title, t.status_label, renderTaskDetail(t));
+      bindDrawerActions(t);
+    } catch (e) {
+      G.toast(e.status === 404 ? "任务不存在或已被删除" : "读取任务失败：" + e.message, "bad");
+    }
+  }
+
+  function bindDrawerActions(t) {
+    Array.prototype.forEach.call($("drawerBody").querySelectorAll("[data-adv]"), function (btn) {
+      btn.addEventListener("click", function () { advance(t, btn.dataset.adv); });
+    });
+  }
+
+  async function advance(t, target) {
+    var payload = { status: target, note: "" };
+    if (target === "closed") {
+      // 结案必须带结论：让用户选，而不是替它猜「有效」
+      var verdict = window.prompt(
+        "结案结论（输入 1=已证明有效 / 2=未证明有效 / 3=主动放弃）：", "2");
+      if (verdict === null) return;
+      var map = { "1": "proved", "2": "not_proved", "3": "abandoned" };
+      if (!map[verdict]) { G.toast("结论必须是 1 / 2 / 3", "bad"); return; }
+      payload.verdict = map[verdict];
+    }
+    try {
+      var updated = await G.post("/tasks/" + encodeURIComponent(t.id) + "/advance", payload);
+      G.toast("已更新为「" + updated.status_label + "」");
+      state.current = updated;
+      openDrawer(updated.title, updated.status_label, renderTaskDetail(updated));
+      bindDrawerActions(updated);
+      await load();
+    } catch (e) {
+      // 409 是状态冲突（非法迁移/未发布不能结案），要把后端原话给出来
+      G.toast(e.status === 409 ? e.message : "推进失败：" + e.message, "bad");
+    }
+  }
+
+  // ---- 新建任务 ---------------------------------------------------------
+
+  async function openNew() {
+    var tracker = state.tracker;
+    if (!tracker) { G.toast("先选一个监控对象", "bad"); return; }
+    var questions = [];
+    try {
+      questions = (await G.get("/trackers/" + tracker + "/questions")).items || [];
+    } catch (e) {
+      G.toast("读取问题列表失败：" + e.message, "bad");
+    }
+    var html = '<div class="task-sec"><div class="k">要解决哪个问题</div>' +
+      '<select id="newTaskQuestion"><option value="">— 不绑定问题（手写任务）—</option>' +
+      questions.map(function (q) {
+        return '<option value="' + esc(q.id) + '">' + esc(q.text) + "</option>";
+      }).join("") + "</select></div>" +
+      '<div class="task-sec"><div class="k">标题（留空则用问题原文）</div>' +
+      '<input id="newTaskTitle" type="text" maxlength="200" placeholder="留空则用问题原文" /></div>' +
+      '<div class="task-sec"><div class="k">负责人 / 截止日 / 优先级</div>' +
+      '<input id="newTaskOwner" type="text" maxlength="80" placeholder="负责人（可留空）" />' +
+      '<input id="newTaskDue" type="date" style="margin-top:6px" />' +
+      '<select id="newTaskPriority" style="margin-top:6px">' +
+        '<option value="normal">中优先</option><option value="high">高优先</option>' +
+        '<option value="low">低优先</option></select></div>' +
+      '<div class="task-sec"><div class="k">目标（做到什么算成功）</div>' +
+      '<textarea id="newTaskTarget" rows="2" placeholder="例：该问题提及率从 0 提到 50%"></textarea></div>' +
+      '<div class="adv-row"><button class="primary" id="newTaskSubmit">创建任务</button></div>';
+    openDrawer("新建任务", "任务不是文章：先归口，再写稿", html);
+    $("newTaskSubmit").addEventListener("click", submitNew);
+  }
+
+  async function submitNew() {
+    var payload = {
+      question_id: $("newTaskQuestion").value || null,
+      title: $("newTaskTitle").value.trim() || null,
+      owner: $("newTaskOwner").value.trim() || null,
+      due_at: $("newTaskDue").value || null,
+      priority: $("newTaskPriority").value,
+      target_note: $("newTaskTarget").value.trim() || null
+    };
+    if (!payload.question_id && !payload.title) {
+      G.toast("要么选一个问题，要么填标题", "bad");
+      return;
+    }
+    try {
+      var created = await G.post("/trackers/" + state.tracker + "/tasks", payload);
+      G.toast(created.existing ? "该问题已有进行中的任务，已为你打开" : "任务已创建");
+      await load();
+      openTask(created.id);
+    } catch (e) {
+      G.toast("创建失败：" + e.message, "bad");
+    }
+  }
+
+  // ---- 加载 -------------------------------------------------------------
 
   async function load() {
-    var t = G.tracker(); if (!t) return;
+    var t = state.tracker;
+    if (!t) return;
+    G.pagerReset("tasks");
+    var qs = "?data=" + encodeURIComponent(state.dataScope);
+    if (state.q) qs += "&q=" + encodeURIComponent(state.q);
     try {
-      var d = await G.get("/trackers/" + t + "/articles");
-      var items = d.items || [];
-      renderArticles(items);
-      $("kanban").innerHTML = COLS.map(function (c) {
-        var list = items.filter(function (a) { return a.status === c.key; });
-        return '<div class="panel kcol"><h2>' + esc(c.name) + ' <span class="badge">' + list.length + " 篇</span></h2>" +
-          (list.length ? list.map(card).join("") : G.empty("暂无")) + "</div>";
-      }).join("");
-
-      var details = await Promise.all(items.map(function (a) {
-        return G.get("/articles/" + a.id).catch(function () { return null; });
-      }));
-      var pubs = [];
-      details.forEach(function (d2, i) {
-        if (!d2) return;
-        (d2.publications || []).forEach(function (p) {
-          pubs.push({ title: items[i].title, p: p });
-        });
-      });
-      $("pubMeta").textContent = pubs.length + " 条记录";
-      $("pubs").innerHTML = pubs.length ? pubs.map(function (x) {
-        var p = x.p;
-        return '<div class="pub-row"><span class="tag">' + esc(p.platform_name) + "</span>" +
-          '<span class="tag ' + (p.status === "published" ? "ok" : "") + '">' + esc(PUB_TEXT[p.status] || p.status) + "</span>" +
-          '<span class="muted">' + esc(x.title.slice(0, 30)) + "</span><span class=\"spacer\"></span>" +
-          (isValidUrl(p.published_url) ? '<a class="plain" href="' + esc(p.published_url) + '" target="_blank" rel="noreferrer">回链 →</a>'
-                           : '<span class="muted">无有效回链（未真发或为演示链接）</span>') + "</div>";
-      }).join("") : G.empty("还没有发布记录，可在内容工作室点「一键发布」发起真实发布");
-    } catch (e) { G.fail(e, ["kanban", "pubs", "articleTable"]); }
+      var d = await G.get("/trackers/" + t + "/tasks" + qs);
+      state.columns = d.columns || [];
+      state.items = d.items || [];
+      state.provenance = d.provenance || {};
+      state.observeDays = d.observe_days || 14;
+      renderProv();
+      renderKanban();
+      renderTable();
+    } catch (e) {
+      G.fail(e, ["kanban", "taskTable"]);
+      $("provBanner").innerHTML = "";
+    }
   }
 
   $("load").addEventListener("click", load);
-  (async function () { await G.fillTrackers(); await load(); })();
+  $("newTask").addEventListener("click", openNew);
+  $("dataScope").addEventListener("change", function () {
+    state.dataScope = this.value;
+    // 数据范围进 URL：刷新和前进后退都保住，和 monitor 的筛选条同一做法
+    var url = new URL(location.href);
+    if (state.dataScope === "real") url.searchParams.set("data", "real");
+    else url.searchParams.delete("data");
+    history.replaceState(null, "", url);
+    load();
+  });
+  $("q").addEventListener("keydown", function (e) {
+    if (e.key === "Enter") { state.q = this.value.trim(); load(); }
+  });
+  $("drawerClose").addEventListener("click", closeDrawer);
+  $("scrim").addEventListener("click", closeDrawer);
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && $("drawer").classList.contains("show")) closeDrawer();
+  });
+
+  (async function () {
+    // 数据范围从 URL 恢复，否则刷新后开关会跳回「全部」
+    var wanted = new URLSearchParams(location.search).get("data");
+    if (wanted === "real") { state.dataScope = "real"; $("dataScope").value = "real"; }
+    await G.fillTrackers();
+    state.tracker = G.tracker();
+    await load();
+  })();
 })();
 </script>
 </body>

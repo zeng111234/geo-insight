@@ -92,6 +92,143 @@ class StudioLayoutTest(unittest.TestCase):
         )
         self.assertIn("ensureQuestions()", HTML, "一键生成前没确保问题列表已加载")
 
+    def test_markdown_editor_has_preview_pane(self):
+        """正文编辑器有 markdown 预览，但默认收起——一直双栏会压掉一半写作空间。"""
+        self.assertIn('class="md-editor"', HTML, "缺编辑器容器")
+        self.assertIn('id="bodyPreview"', HTML, "缺预览容器")
+        self.assertIn('class="md-preview"', HTML, "缺预览样式")
+        # 预览必须复用公共 renderMd，不要自己再写一套解析
+        self.assertIn('src="/static/markdown.js"', HTML, "没引入公共 markdown 渲染")
+        self.assertIn("renderMd(text)", HTML, "预览没走 renderMd")
+        # 输入时刷新预览
+        self.assertIn('$("body").addEventListener("input"', HTML)
+
+    def test_preview_collapsed_by_default(self):
+        """用户反馈：实时预览占掉一半宽度，正文可写区域太小。
+
+        改成默认单栏、勾「预览」才双栏；关着时不渲染，省掉每次按键的解析。
+        """
+        self.assertIn('id="previewToggle"', HTML, "缺预览开关")
+        self.assertIn('class="md-toggle"', HTML, "缺开关样式")
+        # 默认单栏
+        self.assertIn(".md-editor { display: grid; grid-template-columns: minmax(0, 1fr);", HTML,
+                      "默认必须是单栏")
+        # 勾选后才双栏
+        self.assertIn(".md-editor.show-preview { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);", HTML)
+        # 关着时预览不占位
+        self.assertIn(".md-editor .md-preview { display: none; }", HTML)
+        self.assertIn(".md-editor.show-preview .md-preview { display: block; }", HTML)
+        # 关着时不渲染（提前 return）
+        self.assertIn("if (!previewOn()) return;", HTML)
+        # 开关绑了事件
+        self.assertIn('$("previewToggle").addEventListener("change", togglePreview)', HTML)
+        # 旧的强制窄屏叠栏规则要删掉，否则和开关打架
+        self.assertNotIn("@media (max-width: 1180px) { .md-editor", HTML)
+
+    def test_style_picker_present(self):
+        """风格模板要在 UI 上可选，否则后端能力没人用得到。"""
+        self.assertIn('id="aiStyle"', HTML, "缺风格选择器")
+        for style in ("qa_deep", "myth_busting", "checklist", "case_story"):
+            self.assertIn(f'value="{style}"', HTML, f"缺风格选项 {style}")
+        # 选中的风格要真发给后端
+        self.assertIn('style: ($("aiStyle") && $("aiStyle").value)', HTML)
+
+    def test_title_candidates_clickable(self):
+        """AI 给多个标题候选，点一下就换。"""
+        self.assertIn('id="titleCandidates"', HTML, "缺标题候选容器")
+        self.assertIn("function renderTitleCandidates", HTML)
+        self.assertIn('data-title="', HTML)
+        self.assertIn("state.titleCandidates", HTML)
+
+    def test_articles_grouped_by_client(self):
+        """文章按客户公司分区块，不再一股脑堆在一个列表里。
+
+        用户反馈：内容工作室要跟客户公司搭边分类。原来一次只绑一个 tracker，
+        19 个客户各看各的，没有一处能看到全局分布。
+        """
+        self.assertIn("function renderGroupedArticles", HTML, "缺按客户分组渲染")
+        self.assertIn("function clientBlock", HTML, "缺客户块渲染")
+        self.assertIn('api("/articles/grouped")', HTML, "没调分组接口")
+        self.assertIn('class="client-groups"', HTML, "缺分组容器")
+        self.assertIn('class="client-block', HTML, "缺客户块样式")
+        self.assertIn("state.clients", HTML)
+
+    def test_empty_clients_are_listed_with_zero(self):
+        """空客户也要列出来并标 0 篇——「还没开工」本身就是运营要看的信息。"""
+        self.assertIn("client-zero", HTML)
+        self.assertIn("0 篇", HTML)
+        self.assertIn("is-empty", HTML)
+        # 空客户不渲染文章表头（没内容可列），但块本身必须在
+        self.assertIn("open && !empty", HTML)
+
+    def test_client_block_shows_industry(self):
+        """客户块要带行业标签，方便按行业归类看。"""
+        self.assertIn("client-industry", HTML)
+        self.assertIn("esc(c.industry)", HTML)
+        self.assertIn('id="industryFilter"', HTML, "缺行业筛选下拉")
+        self.assertIn("function renderIndustryFilter", HTML)
+        # 行业选项从真实数据生成，不写死
+        self.assertIn("new Set(state.clients.map", HTML)
+        self.assertIn("全部行业", HTML)
+
+    def test_client_block_collapsible(self):
+        """客户块可折叠：19 个客户全展开太长。"""
+        self.assertIn("expandedClients", HTML)
+        self.assertIn("data-toggle=", HTML)
+        self.assertIn("client-arrow", HTML)
+
+    def test_search_matches_client_industry_and_title(self):
+        """搜索要能命中客户名、行业、标题三种，否则找不到那个客户。"""
+        self.assertIn('placeholder="搜索客户、行业或标题"', HTML)
+        self.assertIn('c.industry || "").toLowerCase().includes(q)', HTML)
+        # 搜索命中时自动展开客户块，否则搜到了却看不见内容
+        self.assertIn("state.expandedClients.add(c.tracker_id)", HTML)
+
+    def test_new_article_refreshes_grouped_list(self):
+        """新建/AI 生成后必须重拉分组数据，否则新稿不出现在客户块里。"""
+        self.assertIn("async function reloadGrouped", HTML)
+        self.assertEqual(HTML.count("await reloadGrouped()"), 2,
+                         "新建与 AI 生成两条路径都要刷新分组")
+
+    def test_stage_soft_gate_confirm_flow(self):
+        """六阶段是软门槛：不满足时提醒，用户确认后照常推进。
+
+        原来连点 6 次就「全部完成」，事实一条没核实、也没发布。
+        但不能改成硬拦，也不能用 confirm 弹窗（用户明确嫌确认框烦）——
+        改成在阶段条下方摊开提醒 + 一个「仍然标记完成」按钮。
+        """
+        self.assertIn("needs_confirm", HTML, "前端没处理软门槛返回")
+        self.assertIn("function renderStageWarnings", HTML, "缺提醒渲染")
+        self.assertIn('id="stageWarn"', HTML, "缺提醒容器")
+        self.assertIn('id="stageForce"', HTML, "缺「仍然标记完成」按钮")
+        self.assertIn('id="stageStay"', HTML, "缺「先留在这步」按钮")
+        self.assertIn("confirm: true", HTML, "确认后没带 confirm 重提交")
+        # 关键：不能用阻塞式弹窗
+        self.assertNotIn("window.confirm", HTML, "软门槛不该用 confirm 弹窗")
+
+    def test_fact_manual_entry_present(self):
+        """手写文章要能自己补事实，否则审核那一步永远没东西可审。"""
+        self.assertIn('id="newFactClaim"', HTML, "缺事实内容输入框")
+        self.assertIn('id="newFactSource"', HTML, "缺来源输入框")
+        self.assertIn('id="addFact"', HTML, "缺添加按钮")
+        self.assertIn("async function addFact", HTML)
+        self.assertIn('api("/articles/" + state.articleId + "/facts"', HTML)
+        # 空事实不该提交
+        self.assertIn('if (!claim) { toast("先填事实内容"', HTML)
+
+    def test_fact_delete_present(self):
+        """手输错了要能撤掉，否则只能留脏数据。"""
+        self.assertIn("data-del-fact", HTML)
+        self.assertIn("async function deleteFact", HTML)
+        self.assertIn('method: "DELETE"', HTML)
+
+    def test_fact_adder_visible_even_with_no_facts(self):
+        """没有事实时也要显示录入区——这正是最需要补录的场景。"""
+        # adder 在 !facts.length 分支之前构造，两个分支都插入
+        self.assertIn("const adder =", HTML)
+        self.assertIn("if (!facts.length) {", HTML)
+        self.assertIn("$(\"facts\").innerHTML = adder +", HTML)
+
 
 if __name__ == "__main__":
     unittest.main()

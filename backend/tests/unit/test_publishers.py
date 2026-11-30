@@ -211,6 +211,8 @@ class CliWrapperTests(unittest.TestCase):
             [sys.executable, str(BACKEND_DIR / "scripts" / script), "badcmd"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=60,
             cwd=BACKEND_DIR,
         )

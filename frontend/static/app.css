@@ -220,6 +220,13 @@ label.field > input, label.field > select, label.field > textarea { width: 100%;
 .tag.bad { color: var(--red-ink); border-color: var(--red-line); background: var(--red-tint); }
 .tag.core { color: var(--accent-ink); border-color: var(--accent-weak); background: var(--accent-weak); }
 
+/* 数据来源徽标：类名由 backend/src/geo/data_provenance.py 的 STYLES 唯一规定，
+   页面不许自己起名。此前只在 monitor.html 内联定义，任务页要复用同一套
+   视觉语义（真实=绿 / 演示=灰 / 未知=黄），提到公共样式表避免各写一份。 */
+.tag.source-real { color: #0a6b32; background: #e6f6ec; border-color: #68bb8a; font-weight: 600; }
+.tag.source-demo { color: #6b6b6b; background: #f2f2f2; border-color: #d0d0d0; }
+.tag.source-offline, .tag.source-import, .tag.source-unknown { color: #7a5b00; background: #fff7e0; border-color: #e2c65e; }
+
 /* 示例引用链接：demo 种子的占位地址（*.example.com）无真实页面，标成不可点，
    避免用户点「打开」却打不开。真采集引用仍是普通 <a> 可点。 */
 .cite-mock { color: var(--muted); cursor: default; }

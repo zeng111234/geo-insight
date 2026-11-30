@@ -48,6 +48,8 @@ class RehearseTests(unittest.TestCase):
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=180,
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -73,6 +75,8 @@ class RehearseTests(unittest.TestCase):
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=180,
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)

@@ -4,12 +4,17 @@
 // 用法：node backend/scripts/mdrendercheck.mjs [BASE]
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-const BASE = process.argv[2] || "http://127.0.0.1:8123";
+// 端口优先级：命令行参数 > GEO_BASE > 默认 8123（统一约定，批量跑脚本靠它）。
+const BASE = process.argv[2] || process.env.GEO_BASE || "http://127.0.0.1:8123";
 const PORT = Number(process.env.GEO_CDP_PORT || 9485);
 const CHROME = ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"].filter(existsSync)[0];
-const ANSWER_ID = "41717cb2-c49c-4802-b477-a463a4bf9102"; // 带 ### 标题和 ** 粗体的真采集答案
-const TABLE_ANSWER_ID = "feb97570-e61c-4209-8f06-6b1818977271"; // 畸形表格（cell 拆行）
-const TABLE2_ANSWER_ID = "110c2a25-3f18-4ba7-8f75-02450a3af43a"; // 畸形表格（句号被换行拆出成 "。 | 广州" 残行）
+// 答案 ID 不写死：原来固定成旧演示库的三个 UUID，换库/重新 seed 后它们不存在，
+// 页面打不开就报 {err:'no bubble'}，看起来像渲染坏了（和 d3aae9ce、citecheck 同一类坑）。
+// 现在按正文特征动态找：带 ### / ** 的、带畸形表格（cell 拆行）的。
+// 要指定就传 GEO_MD_ANSWER / GEO_TABLE_ANSWER / GEO_TABLE2_ANSWER。
+let ANSWER_ID = process.env.GEO_MD_ANSWER || "";
+let TABLE_ANSWER_ID = process.env.GEO_TABLE_ANSWER || "";
+let TABLE2_ANSWER_ID = process.env.GEO_TABLE2_ANSWER || "";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const chrome = spawn(CHROME, ["--headless=new", "--disable-gpu", "--no-sandbox",
   `--remote-debugging-port=${PORT}`, `--user-data-dir=${process.env.TEMP}/geo-mdrender-cdp-${Date.now()}`, "about:blank"], { stdio: "ignore" });
@@ -38,6 +43,47 @@ try {
   // 1) 公共函数已加载
   await ensureLogin("/");
   check(await ev(`typeof renderMd === 'function'`) === true, "公共 renderMd 已加载", "");
+
+  // 动态挑答案样本：按正文特征找，而不是认死 UUID。
+  //   markdown 样本：正文同时含 '###' 与 '**'
+  //   表格样本：正文含 '|' 且至少两行（表格残行/正常表格都算）
+  if (!ANSWER_ID || !TABLE_ANSWER_ID || !TABLE2_ANSWER_ID) {
+    const picked = await ev(`(async function(){
+      var out = {md:'', tables:[]};
+      var r = await fetch('/v1/trackers/11111111-1111-1111-1111-111111111111/answers?limit=300', {credentials:'include'});
+      if (!r.ok) return out;
+      var d = await r.json();
+      for (const a of (d.items || [])) {
+        var body = a.answer_text || a.text || a.body || '';
+        if (!out.md && body.indexOf('###') >= 0 && body.indexOf('**') >= 0) out.md = a.id;
+        var lines = body.split('\\n').filter(function(x){ return x.indexOf('|') >= 0; });
+        if (lines.length >= 2 && out.tables.length < 2 && out.tables.indexOf(a.id) < 0) out.tables.push(a.id);
+        if (out.md && out.tables.length >= 2) break;
+      }
+      return out;
+    })()`);
+    ANSWER_ID = ANSWER_ID || (picked && picked.md) || "";
+    const t = (picked && picked.tables) || [];
+    TABLE_ANSWER_ID = TABLE_ANSWER_ID || t[0] || "";
+    TABLE2_ANSWER_ID = TABLE2_ANSWER_ID || t[1] || t[0] || "";
+    console.log(`INFO  动态选中 md=${ANSWER_ID || "(未找到)"} table1=${TABLE_ANSWER_ID || "(未找到)"} table2=${TABLE2_ANSWER_ID || "(未找到)"}`);
+  }
+  if (!ANSWER_ID) {
+    console.log("SKIP  库里找不到同时含 '###' 与 '**' 的答案正文；");
+    console.log("      这是本脚本的验证对象，缺了不是渲染坏了——演示库里答案正文只有");
+    console.log("      普通列表（'1.' 那种），markdown 标题/粗体样本原本来自真实采集。");
+    console.log("      补样本：跑一次真实采集，或 GEO_MD_ANSWER=<id> 显式指定一条含标记的答案。");
+    const skip = new Error("SKIP: 缺少 markdown 样本");
+    skip.skip = true;
+    throw skip;
+  }
+  if (!TABLE_ANSWER_ID) {
+    console.log("SKIP  库里找不到带 '|' 的多行正文，无法验证畸形表格重组；");
+    console.log("      表格样本同样来自真实采集。可用 GEO_TABLE_ANSWER=<id> 显式指定。");
+    const skip2 = new Error("SKIP: 缺少表格样本");
+    skip2.skip = true;
+    throw skip2;
+  }
 
   // 2) 答案详情页：真采集答案的 markdown 被渲染
   await ensureLogin("/answer/" + ANSWER_ID);
@@ -156,5 +202,8 @@ try {
   const failed = results.filter((x) => !x).length;
   console.log(failed === 0 ? "\nALL MD RENDER CHECKS PASSED" : `\n${failed} FAILED`);
   process.exitCode = failed === 0 ? 0 : 1;
-} catch (e) { console.error("ERROR", e.message); process.exitCode = 1; }
+} catch (e) {
+  if (e.skip) { process.exitCode = 2; }
+  else { console.error("ERROR", e.message); process.exitCode = 1; }
+}
 finally { try { ws?.close(); } catch {} chrome.kill(); }

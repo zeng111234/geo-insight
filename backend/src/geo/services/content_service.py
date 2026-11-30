@@ -73,8 +73,9 @@ def create_article(
     now = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
     conn.execute(
         """INSERT INTO article(id, tenant_id, tracker_id, question_id, title, body,
-                               template_key, status, version, goal, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', 1, ?, ?, ?)""",
+                               template_key, status, version, goal, origin,
+                               created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', 1, ?, ?, ?, ?)""",
         (
             article_id,
             tenant_id,
@@ -84,6 +85,9 @@ def create_article(
             body,
             payload.get("template_key") or None,
             payload.get("goal") or None,
+            # 来源标注：手写/机会转任务为 manual，AI 生成为 ai。
+            # 演示数据由 seed.py 直接写 seed，不走这个入口。
+            payload.get("origin") or "manual",
             now,
             now,
         ),

@@ -1,0 +1,22 @@
+# 开发/测试依赖 —— 服务器部署不需要，只有跑测试和脚本才装。
+#
+# 装法：
+#     pip install -r backend/requirements.lock.txt -r backend/requirements-dev.txt
+#
+# 为什么不并进 requirements.lock.txt：那份是"服务器装完就能跑"的运行时闭包，
+# 混进测试依赖会让部署体积和攻击面无谓变大，`test_requirements_lock` 也会红。
+#
+# 版本来源：2026-11-26 本机 Python 3.12 上全量 unittest 通过时的 pip freeze。
+
+# starlette.testclient 从 starlette 1.3 起要求 httpx2（旧的 httpx 不再满足）。
+# 缺了它，所有 HTTP 层测试会在 import 阶段就 RuntimeError——
+# 表面看是 20 个测试坏了，实际只是少一个包。
+httpx2==2.16.2
+httpcore2==2.16.2         # httpx2 -> httpcore2
+truststore==0.10.5        # httpx2 -> truststore
+
+# 测试运行器。全量回归用 stdlib unittest 就能跑，pytest 供个别脚本用。
+pytest==9.2.0
+
+# 契约测试 test_requirements_lock.py 用 packaging 解析版本约束。
+packaging==26.4

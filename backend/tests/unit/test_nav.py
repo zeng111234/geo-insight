@@ -74,5 +74,69 @@ class NavContractTest(unittest.TestCase):
         self.assertNotIn("monitor.html", nav.NO_GLOBAL_BAR)
 
 
+class SidebarInjectionTest(unittest.TestCase):
+    """inject_sidebar 只能替换导航侧栏，不能误伤其它 <aside>。
+
+    历史 bug：正则写成 <aside\\b[^>]*>.*?</aside>，匹配页面上任何 aside。
+    tasks.html 的右侧抽屉 <aside class="drawer" id="drawer"> 被整块换成了侧栏，
+    id="drawer"/"drawerClose" 从 DOM 消失 → 页面脚本 $("drawerClose")
+    .addEventListener 抛 TypeError → 整页 JS 停摆，看板永远停在「加载中…」。
+    """
+
+    def test_drawer_aside_is_not_treated_as_sidebar(self):
+        html = (
+            '<html><body><div class="shell">'
+            '<aside class="drawer" id="drawer"><button id="drawerClose">x</button></aside>'
+            "</div></body></html>"
+        )
+        out = nav.inject_sidebar(html, "tasks")
+        self.assertIn('id="drawer"', out, "抽屉被当成侧栏替换掉了")
+        self.assertIn('id="drawerClose"', out)
+        self.assertIn("class=\"side", out, "侧栏没插进来")
+
+    def test_nav_aside_is_replaced(self):
+        html = '<html><body><div class="shell"><aside class="side">旧导航</aside></div></body></html>'
+        out = nav.inject_sidebar(html, "monitor")
+        self.assertNotIn("旧导航", out)
+        self.assertIn('href="/monitor"', out)
+
+    def test_classless_aside_is_treated_as_legacy_sidebar(self):
+        """无 class 的 <aside> 是历史页面写法，仍应被替换。"""
+        html = '<html><body><aside>旧导航</aside></body></html>'
+        out = nav.inject_sidebar(html, "monitor")
+        self.assertNotIn("旧导航", out)
+        self.assertIn('href="/monitor"', out)
+
+    def test_side_no_print_still_replaced(self):
+        html = '<html><body><aside class="side no-print">旧导航</aside></body></html>'
+        out = nav.inject_sidebar(html, "monitor")
+        self.assertNotIn("旧导航", out)
+
+    def test_drawer_survives_alongside_nav_aside(self):
+        """同页既有导航 aside 又有抽屉时，只换前者、保留后者。"""
+        html = (
+            '<html><body><div class="shell">'
+            '<aside class="side">旧导航</aside>'
+            '<aside class="drawer" id="drawer"><button id="drawerClose">x</button></aside>'
+            "</div></body></html>"
+        )
+        out = nav.inject_sidebar(html, "monitor")
+        self.assertNotIn("旧导航", out)
+        self.assertIn('id="drawerClose"', out)
+
+    def test_real_tasks_page_keeps_drawer(self):
+        """用真实页面回归：tasks.html 的抽屉元素必须还在（这次 bug 的现场）。"""
+        from pathlib import Path
+
+        page = Path(__file__).resolve().parents[3] / "frontend" / "static" / "tasks.html"
+        if not page.is_file():
+            self.skipTest("tasks.html 不存在")
+        html = page.read_text(encoding="utf-8")
+        out = nav.inject_sidebar(html, "tasks")
+        self.assertIn('id="drawer"', out)
+        self.assertIn('id="drawerClose"', out)
+        self.assertIn('id="scrim"', out)
+
+
 if __name__ == "__main__":
     unittest.main()

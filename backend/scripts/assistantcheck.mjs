@@ -42,8 +42,11 @@ try {
   const drawerOpen = await ev(`document.getElementById('drawer').classList.contains('show')`);
   check(drawerOpen, "助手抽屉打开", String(drawerOpen));
   const notice = await ev(`document.querySelector('#drawerBody .notice').textContent`);
-  check(/真实数据快照/.test(notice) && /DeepSeek/.test(notice),
-    "抽屉明示真实数据/真调", notice.slice(0, 60));
+  // 抽屉必须说清两件事：① 数据来自系统真实数据/工具查询（不编造）；② 危险操作会先确认。
+  // 旧断言写死「真实数据快照」这个词，文案改成「数字都来自工具查询，不编造」后恒红。
+  // 断言语义（不是某个词）：同时出现"真实数据/工具"与"确认卡"。
+  check(/真实数据/.test(notice) && /(工具|不编造)/.test(notice) && /确认/.test(notice),
+    "抽屉明示真实数据/真调", notice.slice(0, 70));
   check(!/扣|积分|余额/.test(notice), "抽屉无计费文案", notice.slice(0, 60));
 
   // 真调一次
@@ -69,7 +72,12 @@ try {
   const answer = await ev(`(function(){var a=document.querySelector('#asstLog .asst-msg.assistant');return a?a.textContent:''})()`);
   check(answer.length > 8 && !/加载中/.test(answer), "回答已渲染", answer.slice(0, 70));
   const meta = await ev(`(function(){var m=document.querySelector('#asstLog .asst-msg.assistant .meta');return m?m.textContent:''})()`);
-  check(/数据区间/.test(meta) && !/扣|余额/.test(meta), "只显示数据区间、不显示扣分余额", meta.slice(0, 60));
+  // meta 行现在显示「调用工具 N 次」，数据区间（本期 2026-11-01 ~ 11-30）落在正文里。
+  // 旧断言要求 meta 里出现「数据区间」，文案调整后恒红。
+  // 真正要守的是：① 有工具调用痕迹（说明是真查数据，不是编）；② 全程没有扣分/余额文案。
+  check(/调用工具/.test(meta) && !/扣|余额/.test(meta),
+    "显示工具调用次数、不显示扣分余额", meta.slice(0, 60));
+  check(/本期|至|~/.test(answer), "正文标了数据区间", answer.slice(0, 50));
 
   // 计费接口已移除：调用应 404，不再是扣分账本
   const creditsStatus = await ev(`(async function(){var r=await fetch('/v1/credits');return r.status})()`);

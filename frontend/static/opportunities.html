@@ -53,30 +53,69 @@
     return "—";
   }
 
-  function renderRank(payload) {
+  function renderRank(payload, taskMap) {
     var items = (payload && payload.items) || [];
     var w = (payload && payload.weights) || {};
     $("rankFormula").textContent = "gap " + Math.round((w.gap || 0) * 100) + "% · 竞品 " +
       Math.round((w.competitor || 0) * 100) + "% · 可发 " + Math.round((w.publishable || 0) * 100) + "%";
     $("rankMeta").textContent = items.length + " 个问题";
     if (!items.length) { $("rank").innerHTML = G.empty("当前周期没有问题数据"); return; }
+    taskMap = taskMap || {};
     $("rank").innerHTML = items.map(function (x) {
       var score = (x.score === null || x.score === undefined) ? "—" : x.score.toFixed(1);
       var statusText = x.status === "ok"
         ? "样本 " + G.num(x.samples)
         : x.status === "insufficient_samples" ? "样本不足 " + G.num(x.samples) : "无样本";
+      // 已派过任务的问题不再给「生成任务」，避免反复点（后端幂等，但按钮该说实话）
+      var open = (taskMap[x.question_id] || {}).open || 0;
+      var taskBtn = open
+        ? '<a class="plain" href="/tasks?tracker=' + encodeURIComponent(G.tracker()) + '">已派任务 ' +
+          G.num(open) + " →</a>"
+        : '<button class="small" data-gen-task="' + esc(x.question_id) + '">生成任务</button>';
       return '<div class="opp"><div class="h"><span class="score">' + esc(score) + "</span>" +
         '<span class="q">' + esc(x.text) + "</span>" +
         '<span class="tag ' + (x.tier === "core" ? "core" : "") + '">' +
         (x.tier === "core" ? "核心" : "长尾") + "</span>" +
         '<span class="tag ' + (x.status === "ok" ? "" : "warn") + '">' + esc(statusText) + "</span>" +
         (x.feasible === false ? '<span class="tag warn">不可投</span>' : "") +
-        '<span class="spacer"></span><a class="plain" href="/studio?tracker=' +
+        '<span class="spacer"></span>' + taskBtn +
+        ' <a class="plain" href="/studio?tracker=' +
         encodeURIComponent(G.tracker()) + '&question=' +
         encodeURIComponent(x.question_id) + '">' + (x.feasible === false ? "先解决渠道 →" : "写这篇 →") + "</a></div>" +
         '<div class="act">' + esc(x.next_action) + "</div>" +
         '<div class="why">' + esc((x.reasons || []).join("；")) + "</div></div>";
     }).join("");
+    bindGenTask(items);
+  }
+
+  // 「生成任务」把机会落成任务实体：任务页才是进度归口，工作室只负责写稿。
+  // 带上当时的分数快照——机会分的口径会变，存下来才能回答「当时为什么做这篇」。
+  function bindGenTask(items) {
+    var byId = {};
+    items.forEach(function (x) { byId[x.question_id] = x; });
+    Array.prototype.forEach.call($("rank").querySelectorAll("[data-gen-task]"), function (btn) {
+      btn.addEventListener("click", async function () {
+        var qid = btn.dataset.genTask, item = byId[qid] || {};
+        btn.disabled = true;
+        try {
+          var created = await G.post("/trackers/" + G.tracker() + "/tasks", {
+            question_id: qid,
+            source: "opportunity",
+            source_snapshot: {
+              score: item.score, own_rate: item.own_rate,
+              competitor_rate: item.competitor_rate,
+              publishable_share: item.publishable_share,
+              samples: item.samples, next_action: item.next_action
+            }
+          });
+          G.toast(created.existing ? "该问题已有进行中的任务，已为你打开" : "任务已创建，去任务页跟进");
+          location.href = "/tasks?tracker=" + encodeURIComponent(G.tracker());
+        } catch (e) {
+          btn.disabled = false;
+          G.toast("生成任务失败：" + e.message, "bad");
+        }
+      });
+    });
   }
 
   function renderMatrix(byQ, models) {
@@ -126,10 +165,13 @@
     G.pagerReset("matrix"); G.pagerReset("samples");
     var q = G.dates();
     try {
-      var [samples, plan, opp] = await Promise.all([
+      var [samples, plan, opp, taskMap] = await Promise.all([
         G.get("/trackers/" + t + "/metrics/mention_rate/samples?" + q),
         G.get("/trackers/" + t + "/sampling-plan"),
-        G.get("/trackers/" + t + "/opportunities?" + q + "&limit=20")
+        G.get("/trackers/" + t + "/opportunities?" + q + "&limit=20"),
+        // 任务映射失败不该让整页挂掉：拿不到就当作「都没派过任务」，
+        // 后端幂等会兜住重复点击，比整页报错要好。
+        G.get("/trackers/" + t + "/tasks/by-question").catch(function () { return { items: {} }; })
       ]);
       var models = (plan.models && plan.models.length) ? plan.models : ["doubao", "deepseek", "kimi"];
       var items = (samples.items || []).filter(function (x) { return x.in_denominator; });
@@ -147,7 +189,7 @@
         stat("有效样本", items.length, "计入提及率分母") +
         stat("提及样本", items.filter(function (x) { return x.mentioned; }).length, "本品牌被提到") +
         stat("最高机会分", topScore(opp), "先写这一篇");
-      renderRank(opp);
+      renderRank(opp, (taskMap && taskMap.items) || {});
       renderMatrix(byQ, models);
       renderSamples(items);
     } catch (e) { G.fail(e, ["stats", "rank", "matrix", "samples"]); }

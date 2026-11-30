@@ -5,7 +5,10 @@
 const BASE = process.env.GEO_BASE || "http://127.0.0.1:8139";
 const PASSWORD = process.env.GEO_PASSWORD || "admin123";
 const EMAIL = process.env.GEO_EMAIL || "admin";
-const TRACKER = process.env.GEO_TRACKER || "d3aae9ce-cb61-468a-9ab2-51d2f4d28bf1";
+// 默认对象回退到演示对象 11111111-...：原来写死 d3aae9ce-... 是旧演示库的 id，
+// 在真实库/新 seed 库里都不存在，脚本会连锁报一串 HTTP 404（看着像接口坏了）。
+// 要测别的对象就显式传 GEO_TRACKER=<id>。
+const TRACKER = process.env.GEO_TRACKER || "11111111-1111-1111-1111-111111111111";
 
 const results = [];
 const check = (ok, label, extra = "") => {
@@ -43,10 +46,21 @@ try {
   check(cookie.includes("geo_session="), "会话 cookie 已拿到");
   check(!!csrf, "CSRF token 已拿到");
 
+  // 接口要求带 question_id（文章围绕该问题写作，也是发布后归因依据）。
+// 之前这里只传 reference，接口收紧后变成 400 QUESTION_REQUIRED——
+// 不是接口坏了，是脚本没跟上。先取该对象的问题列表，挑第一个核心问题。
+  const qs = await req(`/v1/trackers/${TRACKER}/questions`);
+  const qsBody = await qs.json();
+  const firstQ = (qsBody.items || []).find((q) => q.tier === "core") || (qsBody.items || [])[0];
+  check(!!firstQ, "取到可用问题", firstQ ? firstQ.id : "无问题");
+
   const gen = await req(`/v1/trackers/${TRACKER}/articles/generate`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
-    body: JSON.stringify({ reference: "客户参考：广州GEO要看可核验案例" }),
+    body: JSON.stringify({
+      question_id: firstQ && firstQ.id,
+      reference: "客户参考：广州GEO要看可核验案例",
+    }),
   });
   check(gen.status === 201, "generate 接口 201", `HTTP ${gen.status}`);
   const article = await gen.json();

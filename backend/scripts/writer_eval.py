@@ -19,9 +19,12 @@ BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND / "src"))
 os.chdir(BACKEND)
 
+from geo.console import use_utf8_console  # noqa: E402
 from geo.repositories import sqlite_repository as repo  # noqa: E402
 from geo.services import assistant_service  # noqa: E402
 from geo.settings import settings  # noqa: E402
+
+use_utf8_console()
 
 DEFAULT_TRACKER = "d3aae9ce-cb61-468a-9ab2-51d2f4d28bf1"  # 惠策 · GEO服务
 

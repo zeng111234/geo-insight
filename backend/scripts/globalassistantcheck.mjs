@@ -36,7 +36,10 @@ try {
   await sleep(400);
   check(await ev(`document.getElementById('aiDrawer').classList.contains('show')`), "顶栏助手抽屉打开");
   const notice = await ev(`(function(){var n=document.querySelector('#aiAssistantBody .notice');return n?n.textContent:''})()`);
-  check(/真实数据快照/.test(notice) && /DeepSeek/.test(notice), "抽屉明示真实数据/真调", notice.slice(0, 60));
+  // 同 assistantcheck：文案从「真实数据快照」改成「数字都来自工具查询，不编造」。
+  // 守语义而不是某个词：真实数据 + 工具/不编造 + 确认。
+  check(/真实数据/.test(notice) && /(工具|不编造)/.test(notice) && /确认/.test(notice),
+    "抽屉明示真实数据/真调", notice.slice(0, 70));
   check(!/扣|积分|余额/.test(notice), "抽屉无计费文案", notice.slice(0, 60));
   check(await ev(`!!document.getElementById('asstTracker')`), "抽屉可选监控对象");
   check(await ev(`document.getElementById('asstTracker').value !== ''`), "默认选中一个监控对象");
@@ -58,7 +61,10 @@ try {
   const answer = await ev(`(function(){var a=document.querySelector('#aiAssistantBody .asst-msg.assistant');return a?a.textContent:''})()`);
   check(answer.length > 8 && !/加载中/.test(answer), "回答已渲染", answer.slice(0, 70));
   const meta = await ev(`(function(){var m=document.querySelector('#aiAssistantBody .asst-msg.assistant .meta');return m?m.textContent:''})()`);
-  check(/数据区间/.test(meta) && !/扣|余额/.test(meta), "只显示数据区间、不显示扣分余额", meta.slice(0, 60));
+  // meta 行显示「调用工具 N 次」，数据区间落在正文里（同 assistantcheck）。
+  check(/调用工具/.test(meta) && !/扣|余额/.test(meta),
+    "显示工具调用次数、不显示扣分余额", meta.slice(0, 60));
+  check(/本期|至|~/.test(answer), "正文标了数据区间", answer.slice(0, 50));
   const creditsStatus = await ev(`(async function(){var r=await fetch('/v1/credits');return r.status})()`);
   check(creditsStatus === 404, "积分接口已下线（404）", String(creditsStatus));
 

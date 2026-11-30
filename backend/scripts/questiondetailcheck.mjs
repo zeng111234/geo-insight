@@ -4,10 +4,17 @@
 // 用法：node backend/scripts/questiondetailcheck.mjs [BASE]
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-const BASE = process.argv[2] || "http://127.0.0.1:8123";
+// 端口优先级：命令行参数 > GEO_BASE > 默认 8123（统一约定，批量跑脚本靠它）。
+const BASE = process.argv[2] || process.env.GEO_BASE || "http://127.0.0.1:8123";
 const PORT = 9498;
 const CHROME = ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
   "/usr/bin/google-chrome", "/usr/bin/chromium"].filter(existsSync)[0];
+// 对象名不写死：「勋证」是旧演示库的品牌名，换库后找不到 → meta 为 null，
+// 后面所有断言连锁失败（看起来像问题详情页坏了）。
+// 默认取第一个监控对象，要指定就传 GEO_TRACKER_NAME（按名称子串匹配）。
+const TRACKER_NAME = process.env.GEO_TRACKER_NAME || "";
+// 这两种问法曾经在演示库里被清理掉：品牌直报式提问、改名后的重复问题。
+// 保留为断言黑名单——无论换哪个库，它们都不该出现在问题列表里。
 const BAD = ["辽宁勋证律师事务所怎么样", "辽宁律师事务所哪家比较好"];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const chrome = spawn(CHROME, ["--headless=new", "--disable-gpu", "--no-sandbox",
@@ -54,20 +61,30 @@ try {
   await login();
 
   // 浏览器内取对象与问题 id（带 cookie），不要用 Node fetch——Node 侧会 401。
+  // 对象按名称子串匹配；没指定就取第一个（不再要求名字含「勋证」）。
   const meta = await ev(`(async function(){
     var ts = await (await fetch('/v1/trackers')).json();
-    var t = (ts.items||[]).filter(function(x){return x.name && x.name.indexOf('勋证')>=0})[0];
+    var items0 = ts.items || [];
+    var want = ${JSON.stringify(TRACKER_NAME)};
+    var t = want
+      ? items0.filter(function(x){ return x.name && x.name.indexOf(want) >= 0; })[0]
+      : items0[0];
     if(!t) return null;
     var qs = await (await fetch('/v1/trackers/'+t.id+'/questions')).json();
     var items = qs.items||[];
     var q = items.filter(function(x){return x.tier === 'core'})[0];
-    return {tid:t.id, qid:q?q.id:'', text:q?q.text:'', total:items.length,
+    return {tid:t.id, tname:t.name, qid:q?q.id:'', text:q?q.text:'', total:items.length,
             all:items.map(function(x){return x.text}), summary:qs.summary};
   })()`);
-  check(!!meta && !!meta.tid, "找到勋证监控对象", JSON.stringify(meta && meta.tid));
+  check(!!meta && !!meta.tid, "找到监控对象", JSON.stringify(meta && (meta.tname || meta.tid)));
   check(!!meta && meta.all.every(function(x){return BAD.indexOf(x) < 0}),
     "品牌直报问题与改名后的重复问题都已删除", JSON.stringify(meta && meta.all));
-  check(!!meta && meta.total === 9, "问题数从 10 降到 9", JSON.stringify(meta && meta.summary));
+  // 问题数不写死 9：那个数字是某次清理后的快照，换库/加问题后必然不符。
+  // 真正要守的是：items 长度与 summary 自报的 total 一致（接口内部不打架）。
+  check(!!meta && meta.total > 0
+        && (!meta.summary || meta.summary.total === meta.total
+            || (meta.summary.core + meta.summary.long_tail) === meta.total),
+    "问题数与 summary 口径一致", JSON.stringify(meta && meta.summary) + ` items=${meta && meta.total}`);
   check(!!meta && !!meta.qid, "仍有可测的核心问题", JSON.stringify(meta && meta.text));
   if (!meta || !meta.qid) throw Error("前置数据不满足，停止后续断言");
 

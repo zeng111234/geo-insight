@@ -852,6 +852,16 @@ def delete_tracker(conn: sqlite3.Connection, tracker_id: str, tenant_id: str) ->
 
     deleted: dict[str, int] = {}
 
+    # task 引用 article 与 question，task_event 引用 task——必须在两者之前删。
+    # 漏掉会让「有任务的库」删对象时撞外键、整个事务回滚（同 publication 的老坑）。
+    cur = conn.execute(
+        "DELETE FROM task_event WHERE task_id IN (SELECT id FROM task WHERE tracker_id = ?)",
+        (tracker_id,),
+    )
+    deleted["task_event"] = cur.rowcount
+    cur = conn.execute("DELETE FROM task WHERE tracker_id = ?", (tracker_id,))
+    deleted["task"] = cur.rowcount
+
     for table in _ANSWER_CHILDREN:
         cur = conn.execute(
             f"DELETE FROM {table} WHERE answer_id IN "

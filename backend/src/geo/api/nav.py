@@ -192,14 +192,33 @@ def render_sidebar(active: str) -> str:
 
 
 # 兼容历史页面里的三种写法：<aside class="side">、<aside class="side no-print">、<aside>
-_SIDE_RE = re.compile(r'<aside\b[^>]*>.*?</aside>', re.S)
+#
+# 必须限定"是导航侧栏"才替换：早期正则写成 <aside\b[^>]*>.*?</aside>，
+# 会匹配页面里**任何** aside。tasks.html 的右侧抽屉 <aside class="drawer" id="drawer">
+# 就这样被当成侧栏整块替换掉了，导致 id="drawer"/id="drawerClose" 从 DOM 消失，
+# 页面脚本第 528 行 $("drawerClose").addEventListener 直接抛 TypeError，
+# 整页 JS 停摆（看板与明细永远停在「加载中…」）。
+# 判据：class 含 side，或者 aside 没有任何 class（历史写法）。
+_SIDE_RE = re.compile(r'<aside\b(?P<attrs>[^>]*)>.*?</aside>', re.S)
+
+
+def _is_nav_side(match: re.Match[str]) -> bool:
+    attrs = match.group("attrs") or ""
+    cls = re.search(r'class\s*=\s*"([^"]*)"', attrs)
+    if cls is None:
+        return True  # 无 class 的 <aside>：历史页面的侧栏写法
+    return "side" in cls.group(1).split()
 
 
 def inject_sidebar(html: str, active: str) -> str:
-    """把页面里的 aside 替换成统一导航；没有 aside 时插到 .shell 里。"""
+    """把页面里的导航 aside 替换成统一导航；没有时插到 .shell / body 里。
+
+    只替换导航侧栏，不碰抽屉、弹层等其它 aside（见 _SIDE_RE 的说明）。
+    """
     sidebar = render_sidebar(active)
-    if _SIDE_RE.search(html):
-        return _SIDE_RE.sub(lambda _m: sidebar, html, count=1)
+    for match in _SIDE_RE.finditer(html):
+        if _is_nav_side(match):
+            return html[: match.start()] + sidebar + html[match.end() :]
     if '<div class="shell">' in html:
         return html.replace('<div class="shell">', '<div class="shell">\n' + sidebar, 1)
     return html.replace("<body>", "<body>\n" + sidebar, 1)

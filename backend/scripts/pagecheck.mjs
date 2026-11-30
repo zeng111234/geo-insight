@@ -77,7 +77,16 @@ need(detail.data_range && !Array.isArray(detail.data_range) &&
      detail.data_range.first_day === "2026-11-01" && detail.data_range.last_day === "2026-11-30",
      "配置页: data_range 是对象且给出真实首末日");
 need(detail.brand.aliases.length === 3, "配置页: 3 个别名");
-need(detail.sampling.daily_planned === 60, "配置页: 每日计划 60 条");
+// 每日计划不写死数字：口径是「核心×次×模型 + 长尾×次×模型」。
+// 2026-11-27 长尾次数 1→3 时这里和 smoke.py 都漏改了，两处都红过。
+// 改成按接口自报的 breakdown 现算，口径调整时断言自动跟随，但乘错/漏项仍会红。
+const plan = detail.sampling;
+const bd = plan.breakdown;
+const expectedDaily = bd.core_questions * plan.core_times * bd.model_count
+  + bd.long_tail_questions * plan.long_tail_times * bd.model_count;
+need(plan.daily_planned === expectedDaily
+     && bd.core_daily + bd.long_tail_daily === plan.daily_planned,
+     `配置页: 每日计划 = 核心×次×模型 + 长尾×次×模型 (${plan.daily_planned})`);
 need(detail.sampling.failure.status === "over_threshold" && detail.sampling.failure.failed === 214,
      "配置页: 失败率 214 次超阈值");
 need(detail.competitors.version === 1 && detail.competitors.items.length === 5, "配置页: 竞品 v1 五个");

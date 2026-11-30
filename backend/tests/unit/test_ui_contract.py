@@ -286,6 +286,83 @@ class ArticleBarContractTest(unittest.TestCase):
         self.assertNotIn("const chips = state.articles.map((a)", self.html)
 
 
+class TaskPageContractTest(unittest.TestCase):
+    """优化任务页：任务不是文章，状态由数据推导，演示数据必须自报家门。
+
+    这三条守的是设计意图本身——退回去就变成「一堆稿子平铺」：
+    - 看板列名来自后端（domain/task_status.py 是唯一口径），前端不写死中文；
+    - 「仅真实」是真过滤，且状态进 URL；
+    - 抽屉只给发布摘要，明细归 /publish，不在两个页面各渲染一份。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.html = (PROJECT_ROOT / "frontend" / "static" / "tasks.html").read_text(encoding="utf-8")
+
+    def test_columns_come_from_backend(self):
+        """列名与顺序读接口下发的 columns，不在前端写死中文状态表。"""
+        self.assertIn("state.columns = d.columns || []", self.html)
+        self.assertIn("cols.map(function (c)", self.html)
+        # 前端只保留「动作措辞」映射，不保留状态中文名表
+        self.assertNotIn('var STATUS_TEXT = { todo:', self.html)
+
+    def test_real_scope_filters_and_persists(self):
+        """「仅真实」是真过滤：参数传给接口，且状态进 URL（刷新保住）。"""
+        self.assertIn('G.get("/trackers/" + t + "/tasks" + qs)', self.html)
+        self.assertIn('"&q=" + encodeURIComponent(state.q)', self.html)
+        self.assertIn('searchParams.set("data", "real")', self.html)
+        self.assertIn('new URLSearchParams(location.search).get("data")', self.html)
+
+    def test_provenance_badge_uses_shared_classes(self):
+        """来源徽标类名由 data_provenance.STYLES 规定，页面不许自己起名。"""
+        for cls in ("source-real", "source-demo", "source-unknown"):
+            self.assertIn(cls, self.html, f"缺来源徽标样式 {cls}")
+        css = (PROJECT_ROOT / "frontend" / "static" / "app.css").read_text(encoding="utf-8")
+        self.assertIn(".tag.source-real", css, "来源徽标样式没提到公共样式表")
+
+    def test_advance_buttons_come_from_backend(self):
+        """推进按钮读 allowed_transitions，前端不自己判断哪些迁移合法。"""
+        self.assertIn("t.allowed_transitions", self.html)
+        self.assertIn('"/tasks/" + encodeURIComponent(t.id) + "/advance"', self.html)
+
+    def test_publish_details_not_duplicated(self):
+        """发布明细归 /publish：这里只给摘要 + 链接，不重复渲染整张表。"""
+        self.assertIn("/publish?tracker=", self.html)
+        self.assertNotIn('id="pubs"', self.html, "发布记录整表又搬回来了")
+
+    def test_close_requires_verdict_in_ui(self):
+        """结案必须先选结论，不能替用户猜「有效」。"""
+        self.assertIn('target === "closed"', self.html)
+        self.assertIn("verdict", self.html)
+
+
+class OpportunityToTaskContractTest(unittest.TestCase):
+    """机会页 → 任务：机会能落成任务实体，并带上当时的分数快照。
+
+    机会分的口径会变（OPPORTUNITY_WEIGHTS 已改过一次），存快照才能回答
+    「当时为什么决定做这一篇」。
+    """
+
+    def test_opportunity_page_can_create_task(self):
+        html = (PROJECT_ROOT / "frontend" / "static" / "opportunities.html").read_text(encoding="utf-8")
+        self.assertIn("data-gen-task", html)
+        self.assertIn('source: "opportunity"', html)
+        self.assertIn("source_snapshot", html)
+
+    def test_opportunity_hides_button_when_task_exists(self):
+        """已派过任务的问题不再给「生成任务」，避免反复点。"""
+        html = (PROJECT_ROOT / "frontend" / "static" / "opportunities.html").read_text(encoding="utf-8")
+        self.assertIn("tasks/by-question", html)
+        self.assertIn("已派任务", html)
+
+    def test_studio_links_back_to_task(self):
+        """工作室建稿后回写任务，让任务从待写自动推进到写作中。"""
+        html = (PROJECT_ROOT / "frontend" / "static" / "studio.html").read_text(encoding="utf-8")
+        self.assertIn('get("task")', html)
+        self.assertIn('"/tasks/" + encodeURIComponent(TASK_ID) + "/article"', html)
+        self.assertIn("linkTask(created.id)", html)
+
+
 class CsrfInjectionContractTest(unittest.TestCase):
     """不加载 app.js 的页面若发写请求，必须自己注入 CSRF 头。
 
@@ -536,7 +613,7 @@ class E2EAuthAdaptationContractTest(unittest.TestCase):
         scripts_dir = PROJECT_ROOT / "backend" / "scripts"
         for name in (
             "aigenbuttoncheck.mjs", "aifactcheck.mjs", "p5check.mjs",
-            "authflowcheck.mjs", "interactioncheck.mjs",
+            "authflowcheck.mjs", "interactioncheck.mjs", "taskcheck.mjs",
         ):
             src = (scripts_dir / name).read_text(encoding="utf-8")
             self.assertIn('"/login"', src, f"{name} 缺登录页检测")
