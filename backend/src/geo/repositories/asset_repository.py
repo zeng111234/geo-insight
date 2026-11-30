@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from geo.services.tracker_asset_service import VALID_CATEGORIES
+from geo.services.tracker_asset_service import VALID_CATEGORIES, path_for
 
 # SOP「收集开户资料」的达标口径：形象照约 10 张；荣誉/活动类合计 30 张+。
 SOP_TARGETS = {
@@ -52,7 +52,17 @@ def list_assets(conn: sqlite3.Connection, tracker_id: str, tenant_id: str) -> li
            ORDER BY category, created_at""",
         (tracker_id, tenant_id),
     ).fetchall()
-    return [dict(r) for r in rows]
+    # 库里有记录不等于磁盘上有文件：换电脑/重置目录都可能让文件丢失。
+    # 前端据此显示「文件缺失」而不是碎图，达标清单也只数真能打开的文件。
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["file_exists"] = path_for(d["filename"]).is_file()
+        except (ValueError, OSError):
+            d["file_exists"] = False
+        out.append(d)
+    return out
 
 
 def delete_asset(conn: sqlite3.Connection, asset_id: str, tenant_id: str) -> dict | None:
@@ -65,12 +75,20 @@ def delete_asset(conn: sqlite3.Connection, asset_id: str, tenant_id: str) -> dic
 
 def checklist(conn: sqlite3.Connection, tracker_id: str, tenant_id: str) -> dict:
     """按 SOP 分类统计张数与达标情况，给「资料齐没齐」一个可核对的答案。"""
+    # 只数磁盘上真存在的文件：丢文件的记录不该继续把「达标」撑成绿色。
     rows = conn.execute(
-        """SELECT category, COUNT(*) AS n FROM tracker_asset
-           WHERE tracker_id = ? AND tenant_id = ? GROUP BY category""",
+        """SELECT id, category, filename FROM tracker_asset
+           WHERE tracker_id = ? AND tenant_id = ?""",
         (tracker_id, tenant_id),
     ).fetchall()
-    counts = {r["category"]: r["n"] for r in rows}
+    counts: dict[str, int] = {}
+    for r in rows:
+        try:
+            exists = path_for(r["filename"]).is_file()
+        except (ValueError, OSError):
+            exists = False
+        if exists:
+            counts[r["category"]] = counts.get(r["category"], 0) + 1
     items = []
     for key in sorted(VALID_CATEGORIES):
         n = counts.get(key, 0)

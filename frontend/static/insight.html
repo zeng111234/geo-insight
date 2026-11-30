@@ -132,19 +132,29 @@
       paths + dots + labels + "</svg>";
   }
 
+  // 情感三态展示：后端 sentiment_distribution 直接给 {pos,neu,neg,status}，
+  // 不再套一层 distribution（旧代码多取一层，三个模型全显示「正面 —」）。
+  // 口径与首页一致：正/中/负都显示，少于 min_samples 才标样本不足。
+  function sentimentCell(s) {
+    if (!s || s.status !== "ok" || s.pos === null || s.pos === undefined) {
+      return '<span class="muted">样本不足</span>';
+    }
+    return "正 " + G.pct(s.pos) + " · 中 " + G.pct(s.neu) + " · 负 " + G.pct(s.neg);
+  }
+
   function renderModels(rows) {
     if (!rows.length) { $("models").innerHTML = G.empty("没有可比较的模型"); return; }
     $("models").innerHTML = "<table><thead><tr><th>模型</th><th class=\"num\">有效样本</th><th class=\"num\">提及数</th>" +
       "<th class=\"num\">提及率</th><th class=\"num\">平均排名</th><th class=\"num\">Top3</th><th>情感</th></tr></thead><tbody>" +
       rows.map(function (r) {
-        var c = r.data.cards, s = c.sentiment;
+        var c = r.data.cards;
         return "<tr><td>" + G.modelBadge(r.model) + "</td>" +
           "<td class=\"num\">" + G.num(r.data.valid_total) + "</td>" +
           "<td class=\"num\">" + G.num(c.mention_count) + "</td>" +
           "<td class=\"num\">" + G.metricText(c.mention_rate) + "</td>" +
           "<td class=\"num\">" + (c.avg_rank.status === "insufficient_samples" ? "样本不足" : G.num(c.avg_rank.value)) + "</td>" +
           "<td class=\"num\">" + G.metricText(c.top3_rate) + "</td>" +
-          "<td>" + (s && s.status === "ok" ? "正面 " + G.pct(s.distribution && s.distribution.pos) : "样本不足") + "</td></tr>";
+          "<td>" + sentimentCell(c.sentiment) + "</td></tr>";
       }).join("") + "</tbody></table>";
     $("modelMeta").textContent = rows.length + " 个模型";
   }
