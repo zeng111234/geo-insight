@@ -75,7 +75,8 @@ class PublishHttpTest(unittest.TestCase):
             self.assertEqual(by_key[key]["status"], "disconnected", key)
             self.assertIsNone(by_key[key]["account_name"], f"{key} 不该再挂假账号名")
             self.assertIsNone(by_key[key]["last_checked_at"])
-        self.assertEqual(by_key["baijiahao"]["status"], "needs_config")
+        # 2026-11-30 百家号降级为浏览器渠道,不再 needs_config
+        self.assertEqual(by_key["baijiahao"]["status"], "disconnected")
         # 决策 011 第二批:三渠道发布器上线,初始态 disconnected
         for key in ("xiaohongshu", "toutiao", "douyin"):
             self.assertEqual(by_key[key]["status"], "disconnected", key)
@@ -91,13 +92,29 @@ class PublishHttpTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 404)
 
-    def test_connect_baijiahao_points_to_key_config(self):
+    def test_connect_baijiahao_is_browser_login(self):
+        """百家号降级后与浏览器渠道同路径：不再报 NEEDS_CONFIG，走扫码登录。"""
         bjh = self._channel("baijiahao")
-        response = self.client.post(f"/v1/channels/{bjh['id']}/connect")
 
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json()["code"], "NEEDS_CONFIG")
-        self.assertIn("baijiahao.local.json", response.json()["message"])
+        def fake_start_login(channel):
+            # 与 wechat 用例同款：模拟扫码成功收尾并释放锁，别真弹浏览器
+            with closing(db.connect()) as conn:
+                repo.update_channel_status(
+                    conn, channel["id"], "connected",
+                    "2026-11-30T12:00:00+08:00",
+                    login_mode="browser", note="登录成功(测试模拟)",
+                )
+            publish_service.release_channel_lock(channel["platform_key"])
+
+        with mock.patch.object(publish_service, "start_login", fake_start_login):
+            response = self.client.post(f"/v1/channels/{bjh['id']}/connect")
+
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json()["status"], "connecting")
+        self.assertEqual(response.json()["integration"], "real")
+        updated = self._channel("baijiahao")
+        self.assertEqual(updated["status"], "connected")
+        self.assertEqual(updated["login_mode"], "browser", "百家号应走浏览器登录态，不是 API 密钥")
 
     def test_connect_spawns_login_and_status_flows_to_connected(self):
         wechat = self._channel("wechat")

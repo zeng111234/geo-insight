@@ -963,14 +963,6 @@ async def connect_channel(request: Request):
     support = publish_service.CHANNEL_SUPPORT.get(key)
     if support is None:
         return _error(request, "NOT_IMPLEMENTED", f"{channel['platform_name']} 还没有发布器,无法连接", 400)
-    if support["kind"] == "api":
-        return _error(
-            request,
-            "NEEDS_CONFIG",
-            "百家号走 API 密钥:在 backend/data/baijiahao.local.json 配置"
-            " app_id/app_token(后台「开发 → 基本配置」),然后点「检测」",
-            400,
-        )
     if not publish_service.try_channel_lock(key):
         return _error(request, "CHANNEL_BUSY", f"{channel['platform_name']} 正在登录或发布中,稍后再试", 409)
 
@@ -1036,12 +1028,11 @@ async def check_channel(request: Request):
     finally:
         publish_service.release_channel_lock(key)
 
-    # 失效状态的落库口径:连过又失效 → expired;从未连上 → disconnected;
-    # 百家号缺密钥 → needs_config。已连接过与否看库里旧状态,不靠猜。
+    # 失效状态的落库口径:连过又失效 → expired;从未连上 → disconnected。
+    # 已连接过与否看库里旧状态,不靠猜。(百家号已从 API 降级为浏览器,
+    # 不再有 needs_config 分支)
     if ok:
         status = "connected"
-    elif support["kind"] == "api" and "未配置密钥" in note:
-        status = "needs_config"
     elif channel["status"] in ("connected", "expired"):
         status = "expired"
     else:

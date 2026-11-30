@@ -84,12 +84,14 @@ ART_DRAFT2 = "55555555-5555-5555-5555-555555555558"
 PUBLISHED_AT = "2026-11-04T10:00:00+08:00"
 
 # 2026-11-24 决策 011(第二批):全部 7 渠道都有发布器了,初始态统一为
-# 「未连接」(disconnected,登录态未知待检测)或「待配置密钥」(百家号)。
+# 「未连接」(disconnected,登录态未知待检测)。
+# 2026-11-30 百家号从失效的 API 渠道降级为浏览器,也不再是 needs_config——
+# 不再有「填密钥就能用」这回事,首次要扫码登录,与其它渠道一致。
 # connected 只能来自真实检测/登录(POST /v1/channels/{id}/check 或 connect)。
 CHANNELS = [
     ("66666666-6666-6666-6666-666666666661", "wechat", "微信公众号", None, "disconnected", None),
     ("66666666-6666-6666-6666-666666666662", "zhihu", "知乎", None, "disconnected", None),
-    ("66666666-6666-6666-6666-666666666663", "baijiahao", "百家号", None, "needs_config", None),
+    ("66666666-6666-6666-6666-666666666663", "baijiahao", "百家号", None, "disconnected", None),
     ("66666666-6666-6666-6666-666666666664", "xiaohongshu", "小红书", None, "disconnected", None),
     ("66666666-6666-6666-6666-666666666665", "toutiao", "今日头条", None, "disconnected", None),
     ("66666666-6666-6666-6666-666666666666", "sohu", "搜狐号", None, "disconnected", None),

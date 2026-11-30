@@ -148,8 +148,8 @@ class ContentStudioTest(unittest.TestCase):
         self.assertIn("pending", verdicts)
         self.assertEqual(verdicts[0], "pending", "待核实事实必须排在最前")
 
-    def test_needs_config_channel_is_not_publishable(self):
-        # 百家号在 seed 里是 needs_config(未配密钥),发布入口必须拒绝
+    def test_unconnected_channel_is_not_publishable(self):
+        # 百家号降级为浏览器渠道后 seed 为 disconnected(待扫码),未连接不能发布
         channel = repo.get_channel(self.conn, BAIJIHAO)
 
         self.assertNotEqual(channel["status"], "connected")

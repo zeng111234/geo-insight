@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """渠道发布编排(决策 011:发布通道真实化)。
 
-把 CLI 发布器(`scripts/{sohu,zhihu,wechat}_publish.py` → `geo.publishers.*`,
-`scripts/baijiahao_check.py` → 开放平台 API)接进 Web 应用:
+把 CLI 发布器(`scripts/*_publish.py` → `geo.publishers.*`,含 2026-11-30
+从失效 API 降级的百家号浏览器发布器)接进 Web 应用:
 
 - CHANNEL_SUPPORT:哪些 platform_key 有真实发布器、走哪条路线、标题长度区间
 - markdown_to_html:article.body → content_html(各渠道编辑器通吃的子集)
@@ -41,14 +41,15 @@ BACKEND_DIR = Path(__file__).resolve().parents[3]
 SCRIPTS_DIR = BACKEND_DIR / "scripts"
 DRAFT_DIR = BACKEND_DIR / "data" / "publish_drafts"
 
-# 渠道支持表。publish_args 是 CLI 的发布参数形态:浏览器渠道用子命令
-# `publish <draft>`,百家号用 argparse 标志 `--publish <draft>`。
+# 渠道支持表。publish_args 是 CLI 的发布参数形态:浏览器渠道统一用子命令
+# `publish <draft>`。
 # headless_args 是"强制无头"要追加的参数,随 GEO_PUBLISH_HEADLESS=1 生效:
 #   搜狐 main 是 `headless = "--show" not in sys.argv` —— 默认就无头,追加空;
-#   其余五家 main 是 `headless = "--headless" in sys.argv` —— 默认有头,要追加;
-#   百家号走 API 不开浏览器,参数不认,绝不能追加(否则 CLI 直接报错)。
+#   其余各家 main 是 `headless = "--headless" in sys.argv` —— 默认有头,要追加。
 # 抖音/小红书是图文平台:draft 必须带 images(发布器侧校验,缺失即 rejected)。
 # 头条/小红书 2026-11-24 本机网络被重置,模块就位但登录/发布待网络恢复后校准。
+# 百家号 2026-11-30 从 API 降级为浏览器:旧开放平台接口已 404、无公开申请入口,
+#   发布器选择器待登录态下实测校准(匹配不到会明确 rejected,不静默失败)。
 CHANNEL_SUPPORT: dict[str, dict[str, Any]] = {
     "sohu": {
         "script": "sohu_publish.py", "kind": "browser",
@@ -63,8 +64,9 @@ CHANNEL_SUPPORT: dict[str, dict[str, Any]] = {
         "title_min": 1, "title_max": 64, "publish_args": ("publish",), "headless_args": ("--headless",),
     },
     "baijiahao": {
-        "script": "baijiahao_check.py", "kind": "api",
-        "title_min": 8, "title_max": 40, "publish_args": ("--publish",), "headless_args": (),
+        "script": "baijiahao_publish.py", "kind": "browser",
+        "title_min": 8, "title_max": 40,
+        "publish_args": ("publish",), "headless_args": ("--headless",),
     },
     "douyin": {
         "script": "douyin_publish.py", "kind": "browser",
@@ -226,22 +228,15 @@ def _now() -> str:
 def run_channel_check(channel: dict) -> tuple[bool, str]:
     """真实检测一个渠道的登录态,返回 (有效?, 附注)。调用方负责锁与落库。
 
-    百家号走 API:先看密钥文件在不在,不在直接给配置指引(不用跑子进程)。
+    所有渠道统一走发布器子命令 check。旧的 API 密钥检查已移除——
+    百家号 2026-11-30 降级为浏览器渠道,旧 app_id/app_token 路径的接口已 404。
     """
     key = channel["platform_key"]
     support = CHANNEL_SUPPORT.get(key)
     if support is None:
         return False, "该渠道没有发布器(未接入)"
-    if support["kind"] == "api" and not (BACKEND_DIR / "data" / "baijiahao.local.json").exists():
-        return False, "未配置密钥:backend/data/baijiahao.local.json(后台「开发→基本配置」复制 app_id/app_token)"
     try:
-        # baijiahao_check.py 是 argparse 标志式(默认动作就是 check),
-        # 浏览器渠道是子命令式,所以这里按 kind 分叉
-        proc = (
-            _run_cli(support["script"], timeout=CHECK_TIMEOUT_S)
-            if support["kind"] == "api"
-            else _run_cli(support["script"], "check", timeout=CHECK_TIMEOUT_S)
-        )
+        proc = _run_cli(support["script"], "check", timeout=CHECK_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         return False, "检测超时(90 秒)"
     tail = _tail(proc.stdout) or _tail(proc.stderr)
@@ -315,7 +310,7 @@ def dispatch_publication(pub_id: str, channel_key: str, article: dict) -> None:
 
     调用方持有渠道锁,这里收尾释放。浏览器渠道还要先抢全局发布槽:抢不到时
     记录保持 queued,前端显示"排队中";拿到后才写 running 并起浏览器。
-    API 渠道(百家号)不起浏览器,不占槽,避免被无关的浏览器任务拖住。
+    若将来新增 API 渠道(当前无),它不起浏览器、不占槽。
     """
     support = CHANNEL_SUPPORT[channel_key]
     slot_held = False
@@ -353,12 +348,11 @@ def dispatch_publication(pub_id: str, channel_key: str, article: dict) -> None:
             )
             result = _extract_result_json(proc.stdout)
             if result is None:
-                # 百家号 CLI 不打 JSON 信封,按退出码走;浏览器渠道拿不到
-                # 信封说明流程中断,同样如实记失败原因
+                # 拿不到 JSON 信封说明发布流程中断,如实记失败原因,不伪造成功。
                 note = _tail(proc.stdout) or _tail(proc.stderr) or f"退出码 {proc.returncode}"
                 if support["kind"] == "api" and proc.returncode == 0:
                     status, extra = "unknown", {
-                        "failure_reason": "已受理,errno=0 不代表过审;请到百家号后台确认",
+                        "failure_reason": "已受理,但无回执信封;请到对应平台后台确认",
                     }
                 else:
                     status, extra = "failed", {"failure_reason": note}

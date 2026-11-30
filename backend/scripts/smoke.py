@@ -484,13 +484,16 @@ def main() -> None:
         check("7 channels seeded", status == 200 and len(channels) == 7, {"count": len(channels)})
         connected = [c for c in channels if c["status"] == "connected"]
         disconnected = [c for c in channels if c["status"] != "connected"]
-        # 决策 011:seed 不再有假「已连接」;诚实初始态 = wechat(冒烟布置)+ 3 个浏览器渠道
-        # 之外的 needs_config / not_implemented。字段 last_check_note 必须在(前端显示检测附注)。
+        # 决策 011:seed 不再有假「已连接」;诚实初始态 = wechat(冒烟布置)+ 其余浏览器渠道 disconnected。
+        # 2026-11-30 百家号从失效 API 降级为浏览器,不再是 needs_config(没有密钥入口了)。
+        # 字段 last_check_note 必须在(前端显示检测附注)。
         check("honest channel states (no fake connected)",
               len(connected) == 1 and connected[0]["platform_key"] == "wechat",
               [c["platform_key"] + ":" + c["status"] for c in channels])
         by_key = {c["platform_key"]: c for c in channels}
-        check("baijiahao needs_config", by_key["baijiahao"]["status"] == "needs_config", by_key["baijiahao"])
+        check("baijiahao is browser channel (disconnected)",
+              by_key["baijiahao"]["status"] == "disconnected"
+              and by_key["baijiahao"]["support"] == "browser", by_key["baijiahao"])
         # 决策 011 第二批:三渠道发布器上线,初始态 disconnected(不再是 not_implemented)
         check("xhs/toutiao/douyin have publishers (disconnected)",
               all(by_key[k]["status"] == "disconnected" for k in ("xiaohongshu", "toutiao", "douyin")),
@@ -506,9 +509,8 @@ def main() -> None:
         check("connect skipped in smoke mode (no login subprocess)",
               status == 202 and body["status"] == "skipped", body)
         status, body = post(f"/v1/channels/{by_key['baijiahao']['id']}/connect", {})
-        check("connect baijiahao points to key config",
-              status == 400 and body["code"] == "NEEDS_CONFIG" and "baijiahao.local.json" in body["message"],
-              body)
+        check("connect baijiahao skipped in smoke mode (browser login)",
+              status == 202 and body["status"] == "skipped", body)
 
         status, body = get(f"/v1/trackers/{TRACKER}/articles")
         check("8 articles seeded", status == 200 and len(body["items"]) == 8, body)
