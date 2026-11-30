@@ -43,6 +43,10 @@
   .tl .row { display: flex; gap: 8px; }
   .tl .row .w { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
   .adv-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .bind-row { display: flex; align-items: center; gap: 6px; }
+  .bind-row select { flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid var(--border);
+    border-radius: 6px; background: var(--panel); color: var(--text); font-size: var(--fs-meta); }
+  .bind-row button { white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -328,7 +332,13 @@
       html += '<div class="muted">还没有稿子。</div>' +
         '<div class="adv-row"><a class="btn small primary" href="/studio?tracker=' +
           encodeURIComponent(state.tracker) + (t.question_id ? "&question=" + encodeURIComponent(t.question_id) : "") +
-          "&task=" + encodeURIComponent(t.id) + '">去写这篇 →</a></div>';
+          "&task=" + encodeURIComponent(t.id) + '">去写这篇 →</a></div>' +
+        // 工作室建稿回写失败时的兜底：稿子建好了但任务没挂上，在这里手动认领。
+        // 文章列表异步加载，选中后调现成的 attach 接口（幂等、跨租户/跨对象后端会拒）。
+        '<div class="bind-row" style="margin-top:8px">' +
+          '<select id="bindArticle" aria-label="选择要绑定的文章"><option value="">加载文章中…</option></select>' +
+          '<button class="small" id="bindArticleBtn" type="button" disabled>绑定已有文章</button>' +
+        "</div>";
     }
     html += "</div>";
 
@@ -395,6 +405,39 @@
     Array.prototype.forEach.call($("drawerBody").querySelectorAll("[data-adv]"), function (btn) {
       btn.addEventListener("click", function () { advance(t, btn.dataset.adv); });
     });
+    // 无稿任务才有绑定入口。文章列表异步取，失败就明说，不假装没有稿。
+    var sel = $("bindArticle"), btn = $("bindArticleBtn");
+    if (sel && btn) {
+      G.get("/trackers/" + encodeURIComponent(state.tracker) + "/articles")
+        .then(function (data) {
+          var items = (data && data.items) || [];
+          sel.innerHTML = '<option value="">— 选一篇已有草稿 —</option>' +
+            items.map(function (a) {
+              return '<option value="' + esc(a.id) + '">' + esc(a.title || "无标题") + "</option>";
+            }).join("");
+          btn.disabled = false;
+        })
+        .catch(function (e) {
+          sel.innerHTML = '<option value="">文章列表读取失败</option>';
+          G.toast("文章列表读取失败：" + e.message, "bad");
+        });
+      btn.addEventListener("click", function () { attachArticle(t, sel.value); });
+    }
+  }
+
+  async function attachArticle(t, articleId) {
+    if (!articleId) { G.toast("先选一篇要绑定的文章", "bad"); return; }
+    var btn = $("bindArticleBtn");
+    if (btn) btn.disabled = true;
+    try {
+      await G.post("/tasks/" + encodeURIComponent(t.id) + "/article", { article_id: articleId });
+      G.toast("已绑定文章，任务状态已更新");
+      await openTask(t.id);
+      await load();
+    } catch (e) {
+      G.toast("绑定失败：" + e.message, "bad");
+      if (btn) btn.disabled = false;
+    }
   }
 
   async function advance(t, target) {
