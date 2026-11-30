@@ -92,6 +92,27 @@
     return '<div class="card"><div class="label">' + esc(label) + '</div><div class="value">' + esc(value) +
       '</div><div class="sub">' + esc(sub) + "</div></div>";
   }
+  // 发布时间分档：与 bars() 同一套视觉语言（标签 + 条形 + 右值），
+  // 但「未知」用中性色区分——它不是新鲜度，是数据缺口，不该和有效分档混读。
+  var FRESHNESS_LABELS = {
+    day: "1 天内", week: "1 周内", month: "1 月内", older: "更早", unknown: "未知"
+  };
+  function freshnessBars(f) {
+    if (!f || !f.counts) return G.empty("该周期没有引用记录");
+    var keys = ["day", "week", "month", "older", "unknown"];
+    var rows = keys.map(function (k) {
+      return { key: k, label: FRESHNESS_LABELS[k], count: f.counts[k] || 0, share: f.shares[k] };
+    });
+    return '<div class="rows">' + rows.map(function (r) {
+      var w = Math.round((r.share || 0) * 100);
+      var color = r.key === "unknown" ? "var(--muted)" : "var(--accent)";
+      return '<div class="row" style="margin-bottom:8px"><span style="width:88px">' + esc(r.label) + "</span>" +
+        '<span style="flex:1;height:9px;border-radius:999px;background:var(--panel-2);overflow:hidden">' +
+        '<span style="display:block;height:100%;width:' + w + '%;background:' + color + '"></span></span>' +
+        '<span class="mono" style="width:96px;text-align:right">' + G.num(r.count) + " · " + G.pct(r.share) + "</span></div>";
+    }).join("") + "</div>";
+  }
+
   function bars(rows) {
     if (!rows || !rows.length) return G.empty("该周期没有引用记录");
     return '<div class="rows">' + rows.map(function (r) {
@@ -231,10 +252,13 @@
 
       $("types").innerHTML = bars(sum.by_type);
       var unknown = sum.unknown_published_share;
-      $("freshness").innerHTML =
-        '<div class="notice ' + (unknown !== null && unknown > 0.5 ? "warn" : "") + '">发布时间未知占比 <strong>' +
-        G.pct(unknown) + "</strong>，已知占比 " + (unknown === null ? "—" : G.pct(1 - unknown)) +
-        "。</div><div class=\"muted\">当前只有「已知 / 未知」两档：真实采集尚未接入，1 天内 / 1 周内等分档需要信源的发布时间字段，不推测、不补假数据。</div>";
+      $("freshness").innerHTML = freshnessBars(sum.freshness) +
+        (unknown !== null && unknown > 0.5
+          ? '<div class="notice warn" style="margin-top:10px">发布时间未知占比 ' + G.pct(unknown) +
+            ' 超过一半，时间分布不作结论。</div>'
+          : "") +
+        '<div class="muted" style="margin-top:10px">以信源发布时间距离该答案采集日分档，不是按今天算；' +
+        '未知是采集结果里没有发布时间，不推测、不补假数据。</div>';
       await loadUrls();
     } catch (e) { G.fail(e, ["stats", "media", "urls", "types", "freshness"]); }
   }

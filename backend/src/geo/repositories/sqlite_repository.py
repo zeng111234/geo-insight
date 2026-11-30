@@ -376,14 +376,61 @@ def citation_summary(
     for r in top_media:
         r["share"] = round(r["count"] / total, 4) if total else None
 
+    freshness = _published_freshness(conn, base, params)
+
     return {
         "total_citations": total,
         "unique_domains": totals["unique_domains"] or 0,
         "unique_urls": totals["unique_urls"] or 0,
         "video_share": round((totals["video_count"] or 0) / total, 4) if total else None,
         "unknown_published_share": round((totals["unknown_count"] or 0) / total, 4) if total else None,
+        "freshness": freshness,
         "by_type": by_type,
         "top_media": top_media,
+    }
+
+
+# 发布时间新鲜度分档：以答案采集日为基准，衡量「被引用的内容当时有多新」。
+# 用今天当基准会把旧答案里当时很新的信源误判成过时，故不用 date.today()。
+FRESHNESS_BUCKETS = ("day", "week", "month", "older", "unknown")
+
+
+def _published_freshness(conn: sqlite3.Connection, base: str, params: list) -> dict:
+    """真实发布时间分档。未知单列，不推测；无引用时各档为 0、占比 None。"""
+    from datetime import datetime
+
+    rows = conn.execute(
+        f"SELECT c.published_at, c.published_at_unknown, {day_of('a.collected_at')} AS day {base}",
+        params,
+    ).fetchall()
+    counts = {k: 0 for k in FRESHNESS_BUCKETS}
+    for r in rows:
+        if r["published_at_unknown"] == 1 or not r["published_at"]:
+            counts["unknown"] += 1
+            continue
+        try:
+            published = datetime.fromisoformat(str(r["published_at"]))
+            collected = datetime.fromisoformat(str(r["day"]))
+        except (ValueError, TypeError):
+            counts["unknown"] += 1
+            continue
+        age = (collected.date() - published.date()).days
+        if age < 0:
+            # 发布时间晚于采集日：数据异常，按未知处理，不推测、不算「1 天内」。
+            counts["unknown"] += 1
+        elif age <= 1:
+            counts["day"] += 1
+        elif age <= 7:
+            counts["week"] += 1
+        elif age <= 30:
+            counts["month"] += 1
+        else:
+            counts["older"] += 1
+    total = len(rows)
+    return {
+        "counts": counts,
+        "shares": {k: (round(v / total, 4) if total else None) for k, v in counts.items()},
+        "basis": "答案采集日与信源发布时间之差；未知不推测",
     }
 
 
