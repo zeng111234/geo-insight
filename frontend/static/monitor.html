@@ -275,6 +275,7 @@
                 <button id="reportBtn" type="button">下载报告</button>
                 <button id="tableBrowseBtn" type="button">表格浏览</button>
                 <button id="exportBtn" type="button">导出</button>
+                <button id="collectBtn" type="button">立即采集</button>
                 <button id="refreshBtn" type="button">刷新</button>
                 <button id="pauseBtn" type="button">暂停</button>
                 <button id="deleteBtn" type="button" class="danger">删除</button>
@@ -1898,6 +1899,44 @@
     }
   });
   $("refreshBtn").addEventListener("click", function () { renderTab(); });
+
+  // 「立即采集」：本机手动补一轮当天缺口，不用配定时任务。
+  // 采集是分钟级的，后端异步执行（202 + run_id），这里轮询 run 状态到终态。
+  $("collectBtn").addEventListener("click", async function () {
+    if (!state.trackerId) { G.toast("先选一个监控对象", "warn"); return; }
+    var btn = $("collectBtn");
+    var original = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "采集中…";
+    try {
+      var r = await G.post("/trackers/" + state.trackerId + "/collect", { model_key: "deepseek" });
+      G.toast("已开始采集，采完自动刷新");
+      // 轮询状态：每 2 秒一次，最多 5 分钟（采集可能几十次 LLM 调用）
+      var deadline = Date.now() + 5 * 60 * 1000;
+      var last = null;
+      while (Date.now() < deadline) {
+        await new Promise(function (resolve) { setTimeout(resolve, 2000); });
+        var s = await G.get("/trackers/" + state.trackerId + "/collect/" + r.run_id);
+        last = s;
+        if (s.status === "completed" || s.status === "partial" || s.status === "failed") break;
+      }
+      if (!last) { G.toast("采集状态读取失败，请刷新看板", "error"); return; }
+      var st = last.stats || {};
+      if (last.status === "completed") {
+        G.toast("采集完成：新增 " + (st.inserted || 0) + " 条样本");
+      } else if (last.status === "partial") {
+        G.toast("采集部分完成：新增 " + (st.inserted || 0) + " 条，失败 " + (st.failed || 0) + " 条", "warn");
+      } else {
+        G.toast("采集失败：" + (st.error || "看采集健康页"), "error");
+      }
+      renderTab();
+    } catch (e) {
+      G.toast("触发采集失败：" + (e.message || "未知错误"), "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = original;
+    }
+  });
   // 「表格浏览」直达问答明细的表格视图——与 tab 内的阅读/表格切换同一份状态。
   $("tableBrowseBtn").addEventListener("click", function () {
     state.tab = "answers";

@@ -661,6 +661,53 @@ def update_sampling_times(
     return latest_plan(conn, tracker_id)
 
 
+def run_create(
+    conn: sqlite3.Connection,
+    *,
+    run_id: str,
+    tenant_id: str,
+    tracker_id: str,
+    scheduled_for: str,
+    stats: str = "{}",
+) -> dict:
+    """新建一条手动采集任务记录（trigger=manual, status=queued）。
+
+    run_item 明细由采集服务按需补；这里只落任务壳，让前端能查到进度。
+    """
+    conn.execute(
+        """INSERT INTO run(id, tenant_id, tracker_id, trigger, status, scheduled_for, stats)
+           VALUES (?, ?, ?, 'manual', 'queued', ?, ?)""",
+        (run_id, tenant_id, tracker_id, scheduled_for, stats),
+    )
+    conn.commit()
+    return run_get(conn, run_id)
+
+
+def run_get(conn: sqlite3.Connection, run_id: str) -> dict | None:
+    row = conn.execute("SELECT * FROM run WHERE id = ?", (run_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def run_finish(
+    conn: sqlite3.Connection,
+    run_id: str,
+    *,
+    status: str,
+    stats: dict,
+    started_at: str,
+    finished_at: str,
+) -> dict | None:
+    """收尾一条任务：status 用 completed/partial/failed，stats 落真实统计。"""
+    if status not in {"completed", "partial", "failed"}:
+        raise ValueError("status must be completed|partial|failed")
+    conn.execute(
+        """UPDATE run SET status=?, started_at=?, finished_at=?, stats=? WHERE id=?""",
+        (status, started_at, finished_at, json.dumps(stats, ensure_ascii=False), run_id),
+    )
+    conn.commit()
+    return run_get(conn, run_id)
+
+
 def run_list(
     conn: sqlite3.Connection,
     tracker_id: str,

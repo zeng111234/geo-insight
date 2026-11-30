@@ -49,6 +49,7 @@ from geo.services import (
     mention_service,
     site_service,
     tracker_asset_service,
+    manual_collect_service,
     metric_service,
     opportunity_service,
     publish_service,
@@ -476,6 +477,60 @@ async def collection_health(request: Request):
         return JSONResponse(
             sampling_service.collection_health(conn, tracker_id, period[0], period[1])
         )
+    finally:
+        conn.close()
+
+
+async def collect_now(request: Request):
+    """手动触发一轮采集（补当天缺口）。异步执行，返回 202 + run_id。
+
+    采集是分钟级的 LLM 调用，不能同步阻塞请求——起 daemon 线程跑，
+    前端拿 run_id 轮询 GET .../collect/{run_id} 看状态。
+    重复触发是安全的：fill_gaps 的缺口语义保证当天采满后不再多采。
+    """
+    payload = await _json_body(request)
+    if isinstance(payload, JSONResponse):
+        return payload
+    model_key = str(payload.get("model_key") or "deepseek").strip()
+    collector_key = str(payload.get("collector_key") or "").strip() or None
+
+    ok, reason = manual_collect_service.preflight(model_key)
+    if not ok:
+        return _error(request, "NOT_CONFIGURED", reason, 503)
+
+    conn = db.connect()
+    try:
+        tracker_id = request.path_params["tracker_id"]
+        tracker = repo.get_tracker(conn, tracker_id, _tenant(request))
+        if not tracker:
+            return _error(request, "NOT_FOUND", "tracker not found", 404)
+        run = manual_collect_service.start(
+            conn, tracker_id=tracker_id, tenant_id=_tenant(request),
+            model_key=model_key, collector_key=collector_key,
+        )
+        return JSONResponse(
+            {"run_id": run["id"], "status": run["status"], "tracker_id": tracker_id},
+            status_code=202,
+        )
+    finally:
+        conn.close()
+
+
+async def collect_status(request: Request):
+    """查询手动采集任务状态。run.stats 是真实统计，不编造进度。"""
+    conn = db.connect()
+    try:
+        run = config_repo.run_get(conn, request.path_params["run_id"])
+        if not run or run["tracker_id"] != request.path_params["tracker_id"]:
+            return _error(request, "NOT_FOUND", "run not found", 404)
+        return JSONResponse({
+            "id": run["id"],
+            "status": run["status"],
+            "trigger": run["trigger"],
+            "started_at": run["started_at"],
+            "finished_at": run["finished_at"],
+            "stats": json.loads(run["stats"] or "{}"),
+        })
     finally:
         conn.close()
 
@@ -2406,6 +2461,13 @@ def create_app() -> Starlette:
         ),
         Route(
             f"{settings.api_prefix}/trackers/{{tracker_id}}/runs", collection_runs
+        ),
+        Route(
+            f"{settings.api_prefix}/trackers/{{tracker_id}}/collect", collect_now,
+            methods=["POST"],
+        ),
+        Route(
+            f"{settings.api_prefix}/trackers/{{tracker_id}}/collect/{{run_id}}", collect_status,
         ),
         Route(
             f"{settings.api_prefix}/trackers/{{tracker_id}}/metrics/by-question",
