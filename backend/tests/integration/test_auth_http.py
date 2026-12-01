@@ -78,7 +78,9 @@ class AuthHttpTest(unittest.TestCase):
         """
         response = self.client.get("/login")
         self.assertEqual(response.status_code, 200)
-        self.assertIn("密码见启动时终端打印的提示", response.text)
+        # 2026-12-01：旧文案说「终端打印」但 run.py 根本不打印，改成指向真实来源。
+        self.assertIn("team.local.bat", response.text)
+        self.assertIn("admin123", response.text)
         for internal in ("GEO_ADMIN_PASSWORD", "README", "服务重启后需要重新登录"):
             self.assertNotIn(internal, response.text)
 

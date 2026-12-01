@@ -48,7 +48,7 @@ class QuestionDetailLinkTest(unittest.TestCase):
     def test_answer_tab_shows_question_detail_banner(self):
         self.assertIn('class="q-detail"', self.html, "答案页签没显示问题详情条")
         self.assertIn("问题详情 · ", self.html, "详情条没标出当前问题文本")
-        self.assertIn("每天 1 次采样", self.html, "长尾采样频次没解释")
+        self.assertIn("按采样计划", self.html, "长尾采样频次应指向真实计划，不写死过时次数")
 
     def test_long_tail_is_explained_in_dashboard(self):
         self.assertIn('class="q-legend"', self.html, "分问题表现缺口径说明")
