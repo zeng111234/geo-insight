@@ -3,9 +3,9 @@
 
 路线与取舍(同 sohu.py / 决策 011):真实页面交互,不做任何风控绕过。
 
-⚠️ 网络状态(2026-11-24 实测):本机对 xiaohongshu.com 全域 TLS 被重置
-(主站与创作平台一致;抖音/搜狐/知乎等正常)。模块按公开资料写好,登录与
-发布要等网络通了才能校准——check 会如实把连接错误报出来,不装有效。
+网络状态(2026-12-01 复核):creator.xiaohongshu.com:443 TCP 可达、创作平台
+能打开,11-24 的「TLS 被重置」是当时的临时网络故障,现已恢复。登录态实测
+有效,发布页结构 2026-12-01 已校准(见下方 switch_to_image_tab)。
 
 形态说明(重要,如实):
 - 小红书是「笔记」平台:图文笔记 = 图片 + 标题 + 正文,没有纯文字形态。
@@ -14,7 +14,7 @@
 - 小红书风控是七个渠道里最重的(登录与发布都可能弹滑块/验证码):本工具
   不做任何绕过,弹验证就停下来等人,在窗口里人工完成后继续。
 
-入口与形态(公开资料,待网络恢复后实测校准):
+入口与形态(2026-12-01 登录态下实测校准):
 - 创作服务平台 https://creator.xiaohongshu.com/ (App 扫码登录)
 - 发布笔记页 https://creator.xiaohongshu.com/publish/publish
 
@@ -49,17 +49,53 @@ from geo.publishers._base import (
 ensure_utf8()
 
 LOGIN_URL = "https://creator.xiaohongshu.com/"
-# 公开资料:发布笔记页;网络通了之后登录实测校准
+# 2026-12-01 登录态下实测:发布页默认「上传视频」tab,发图文要先切 tab
 PUBLISH_URL = "https://creator.xiaohongshu.com/publish/publish"
 
 SELECTORS = {
-    # 「公开资料」:笔记发布页,登录墙后无法离线核实,--show 校准
-    "title_input": "input[placeholder*='标题'], #title-input",
+    # 2026-12-01 登录态下实测:发布页默认是「上传视频」tab,必须切到「上传图文」
+    # 才会出现图片 file input(accept=.jpg/.png)和标题/正文编辑器。
+    "image_tab": ".creator-tab",  # 配合 _switch_to_image_tab 按文字点
+    "title_input": "input[placeholder*='标题'], #title-input, textarea[placeholder*='标题']",
     "editor": "div[contenteditable='true'], textarea[placeholder*='正文'], .ql-editor",
     "file_input": "input[type='file']",
     "publish_button": "button:has-text('发布')",
     "success_toast": "text=发布成功",
 }
+
+# 切到「上传图文」tab 的 JS:按可见性和文字找,点第一个可见的。
+# 为什么不用 Playwright 的 locator.click():tab 在 DOM 里有 3 个重复节点,
+# 前两个是隐藏的,locator 默认点第一个会超时(2026-12-01 实测踩过)。
+_SWITCH_TAB_JS = """
+() => {
+  const tabs = [...document.querySelectorAll('.creator-tab')].filter(el => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && (el.innerText || '').includes('上传图文');
+  });
+  if (!tabs.length) return false;
+  tabs[0].click();
+  return true;
+}
+"""
+
+
+def switch_to_image_tab(page) -> bool:
+    """切到「上传图文」tab,并校验 file input 已变成图片类型。
+
+    返回 True 表示确实切过去了(accept 含 jpg/png);False 表示没切成——
+    调用方应据此拒绝,而不是往视频上传框里塞图片然后报莫名其妙的失败。
+    """
+    try:
+        clicked = page.evaluate(_SWITCH_TAB_JS)
+        if not clicked:
+            return False
+        page.wait_for_timeout(6000)  # 等 SPA 切 tab 重渲染
+        accept = page.evaluate(
+            "() => (document.querySelector(\"input[type='file']\") || {}).accept || ''"
+        )
+        return ".jpg" in accept or "image/" in accept
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def login_flow() -> bool:
@@ -103,8 +139,8 @@ def login_flow() -> bool:
 def check_login() -> bool:
     """打开创作服务平台:已登录 URL 会进入后台路径,登录页停在 login/根路径。
 
-    2026-11-24 实测:本机对 xiaohongshu.com TLS 被重置,这里会把连接错误
-    如实报出来,不装有效。网络恢复后此判据需登录实测校准。
+    2026-12-01 登录态下实测:已登录停在后台路径,未登录停在 login/根路径。
+    连接异常仍如实报出来,不装有效。
     """
     with sync_playwright() as pw:
         ctx = launch(pw, "xiaohongshu", headless=True)
@@ -121,7 +157,7 @@ def check_login() -> bool:
             return ok
         except Exception as e:  # noqa: BLE001  # 网络被重置会走到这里,如实报告
             print(f"访问失败: {type(e).__name__}: {e}")
-            print("登录态: 不可判断(本机到 xiaohongshu.com 的连接被重置,先修网络)")
+            print("登录态: 不可判断(连接异常,检查网络与代理)")
             return False
         finally:
             ctx.close()
@@ -155,6 +191,13 @@ def publish_draft(draft_path: str, headless: bool = False) -> dict[str, Any]:
             page.wait_for_timeout(5000)
             if "login" in page.url:
                 return {"status": "not_logged_in", "reason": "登录态失效,先运行 login"}
+
+            # 0. 切到「上传图文」tab——默认是视频上传框(只收 .mp4),不切会把图片塞错地方。
+            if not switch_to_image_tab(page):
+                return {
+                    "status": "rejected",
+                    "reason": "未能切到「上传图文」tab(页面改版或不在发布页),请 --show 核对",
+                }
 
             # 1. 图片(标准 file input,可多选)
             try:
@@ -190,7 +233,7 @@ def publish_draft(draft_path: str, headless: bool = False) -> dict[str, Any]:
                 "note": "unknown 时请到创作服务平台确认;宁可不报成功,不伪造成功",
             }
         except Exception as e:  # noqa: BLE001  # 网络被重置会走到这里
-            return {"status": "failed", "reason": f"访问失败(本机到 xiaohongshu.com 被重置?): {type(e).__name__}: {e}"}
+            return {"status": "failed", "reason": f"访问失败(网络/代理/页面异常): {type(e).__name__}: {e}"}
         finally:
             ctx.close()
 

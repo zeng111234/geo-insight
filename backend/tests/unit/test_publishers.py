@@ -331,5 +331,55 @@ class PasswordLoginTests(unittest.TestCase):
         self.assertEqual(result, "no-password-field")
 
 
+class XiaohongshuImageTabTest(unittest.TestCase):
+    """小红书发布页默认停「上传视频」框,发图文必须先切「上传图文」tab。
+
+    2026-12-01 实测:不切时 file input accept=.mp4...,图片塞不进去;
+    切后 accept=.jpg/.png。这个契约防止有人把切 tab 步骤删掉。
+    """
+
+    def _page(self, accept: str, clicked: bool = True):
+        class FakePage:
+            def __init__(self):
+                self.accept = accept
+
+            def evaluate(self, script, *args):
+                if "creator-tab" in script:
+                    return clicked
+                return self.accept
+
+            def wait_for_timeout(self, ms):
+                pass
+
+        return FakePage()
+
+    def test_switches_when_accept_becomes_image(self):
+        from geo.publishers import xiaohongshu as xhs
+
+        page = self._page(".jpg,.jpeg,.png,.webp")
+        self.assertTrue(xhs.switch_to_image_tab(page))
+
+    def test_rejects_when_still_video_upload(self):
+        """切 tab 没生效、还停在视频上传框 → 必须报 False,不能硬传图片。"""
+        from geo.publishers import xiaohongshu as xhs
+
+        page = self._page(".mp4,.mov,.flv")
+        self.assertFalse(xhs.switch_to_image_tab(page))
+
+    def test_rejects_when_tab_not_found(self):
+        from geo.publishers import xiaohongshu as xhs
+
+        page = self._page(".jpg", clicked=False)
+        self.assertFalse(xhs.switch_to_image_tab(page))
+
+    def test_publish_flow_calls_switch(self):
+        """publish_draft 里必须有切 tab 这步,且切失败时明确 rejected。"""
+        src = (Path(__file__).resolve().parents[2] / "src" / "geo" / "publishers" / "xiaohongshu.py").read_text(encoding="utf-8")
+        # 必须是「切失败就拒绝」的分支,而不只是 somewhere 调了一下——
+        # 变异掉 if not 后仍出现函数名的写法要能抓到。
+        self.assertIn("if not switch_to_image_tab(page):", src)
+        self.assertIn("未能切到「上传图文」tab", src)
+
+
 if __name__ == "__main__":
     unittest.main()
