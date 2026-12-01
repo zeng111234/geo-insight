@@ -918,5 +918,39 @@ class DirectDeleteContractTest(unittest.TestCase):
         self.assertIn("window.confirm", update, "更新确认被误删了")
 
 
+class AddQuestionEntryTest(unittest.TestCase):
+    """问题监控页必须能就地把问题加到现有集（用户 2026-12-01 明确要求）。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.monitor = (PROJECT_ROOT / "frontend" / "static" / "monitor.html").read_text(encoding="utf-8")
+
+    def test_button_and_dialog_exist(self):
+        self.assertIn('id="addQuestionBtn"', self.monitor, "监控页缺「＋ 添加问题」按钮")
+        self.assertIn('id="addQuestionDrawer"', self.monitor, "缺追加问题的弹窗")
+
+    def test_wires_to_append_not_new_set(self):
+        # 必须走 POST /questions（追加到当前生效集），不能调 question-sets 新建集。
+        self.assertIn(
+            'G.post("/trackers/" + state.trackerId + "/questions"',
+            self.monitor,
+            "添加问题没接到追加接口",
+        )
+        self.assertNotIn(
+            'G.post("/trackers/" + state.trackerId + "/question-sets"',
+            self.monitor,
+            "不该新建问题集——用户要的是在原有基础上加",
+        )
+
+    def test_shows_current_count_before_append(self):
+        # 弹窗要明确告诉用户加到哪个集：显示当前问题数是可验证事实，不编造集名。
+        self.assertIn("aqScope", self.monitor)
+        self.assertIn("已有 ", self.monitor)
+        self.assertIn("新问题会追加到同一个问题集", self.monitor)
+
+    def test_feedback_covers_duplicates(self):
+        self.assertIn("跳过重复", self.monitor, "去重结果要回显，否则用户以为没加上")
+
+
 if __name__ == "__main__":
     unittest.main()

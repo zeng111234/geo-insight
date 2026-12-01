@@ -276,6 +276,7 @@
                 <button id="tableBrowseBtn" type="button">表格浏览</button>
                 <button id="exportBtn" type="button">导出</button>
                 <button id="collectBtn" type="button">立即采集</button>
+                <button id="addQuestionBtn" type="button" title="追加到当前生效问题集，不新建问题集">＋ 添加问题</button>
                 <button id="refreshBtn" type="button">刷新</button>
                 <button id="pauseBtn" type="button">暂停</button>
                 <button id="deleteBtn" type="button" class="danger">删除</button>
@@ -348,6 +349,28 @@
     <div class="dialog-foot">
       <button type="button" id="ntCancel">取消</button>
       <button type="submit" class="primary">创建并继续</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 追加问题：往当前生效问题集里加，不新建集。能力复用 POST /questions，
+     这里只补一个不用跳设置页的入口——用户明确要「在原有基础上加」。 -->
+<dialog id="addQuestionDrawer">
+  <form id="addQuestionForm">
+    <h2>添加问题 <span class="badge" id="aqCount">追加到当前问题集</span></h2>
+    <div class="dialog-body">
+      <div class="notice" id="aqScope">加载中…</div>
+      <label class="field"><span>新问题（每行一条，* 开头设为核心问题）</span>
+        <textarea id="aqText" rows="7" placeholder="* 沈阳哪一家律所最专业&#10;沈阳刑事辩护律师大概需要多少费用"></textarea>
+      </label>
+      <div class="muted" style="font-size:var(--fs-caption);margin-top:8px">
+        已有问题会自动去重；不会新建问题集，也不会改动已有问题。
+      </div>
+      <div id="aqError"></div>
+    </div>
+    <div class="dialog-foot">
+      <button type="button" id="aqCancel">取消</button>
+      <button type="submit" class="primary">追加问题</button>
     </div>
   </form>
 </dialog>
@@ -1832,6 +1855,42 @@
   var splitNames = function (v) {
     return (v || "").split(/[,，]/).map(function (x) { return x.trim(); }).filter(Boolean);
   };
+
+  // ---- 追加问题：不新建问题集，往当前生效集里加（用户明确要求）----
+  $("addQuestionBtn").addEventListener("click", async function () {
+    if (!state.trackerId) { G.toast("先选一个监控对象", "warn"); return; }
+    $("aqError").innerHTML = "";
+    $("addQuestionForm").reset();
+    $("aqScope").textContent = "加载当前问题集…";
+    $("addQuestionDrawer").showModal();
+    try {
+      var d = await G.get("/trackers/" + state.trackerId + "/questions");
+      var n = (d.items || []).length;
+      $("aqScope").textContent = "当前对象已有 " + n + " 个问题；新问题会追加到同一个问题集。";
+      $("aqCount").textContent = "现有 " + n + " 个";
+    } catch (e) {
+      $("aqScope").textContent = "读取当前问题失败：" + e.message;
+    }
+  });
+  $("aqCancel").addEventListener("click", function () { $("addQuestionDrawer").close(); });
+  $("addQuestionForm").addEventListener("submit", async function (e) {
+    e.preventDefault();
+    var text = $("aqText").value.trim();
+    if (!text) { $("aqError").innerHTML = '<div class="notice error">先写至少一条问题</div>'; return; }
+    try {
+      // 复用导入接口：text 按行拆分，* 开头标核心，自动去重。
+      var r = await G.post("/trackers/" + state.trackerId + "/questions", { text: text });
+      $("addQuestionDrawer").close();
+      // reloadTrackers 会重拉问题数并刷新列表/头部/当前页签，避免头部仍显示旧数量。
+      await reloadTrackers();
+      await loadQuestions();
+      var added = (r.created || []).length, dup = (r.duplicates || []).length;
+      G.toast("已追加 " + added + " 条" + (dup ? "，跳过重复 " + dup + " 条" : ""));
+    } catch (err) {
+      $("aqError").innerHTML = '<div class="notice error">追加失败：' + esc(err.message) + "</div>";
+    }
+  });
+
   $("newTracker").addEventListener("click", async function () {
     $("ntError").innerHTML = "";
     $("newTrackerForm").reset();
