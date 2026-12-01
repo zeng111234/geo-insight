@@ -157,7 +157,7 @@
     var owner = t.owner ? '<span>' + esc(t.owner) + "</span>" : '<span class="muted">未指派</span>';
     var pubs = t.publications || {};
     var pubText = pubs.published ? "已发 " + pubs.published : (pubs.total ? "发布 " + pubs.total : "未发布");
-    return '<div class="kcard" data-task="' + esc(t.id) + '">' +
+    return '<div class="kcard" role="button" tabindex="0" data-task="' + esc(t.id) + '">' +
       '<div class="t">' + esc(t.title) + "</div>" +
       '<div class="m">' + provTag(prov.kind) + owner + due +
       (t.priority === "high" ? '<span class="tag bad">高优先</span>' : "") +
@@ -180,6 +180,10 @@
     }).join("");
     Array.prototype.forEach.call(document.querySelectorAll(".kcard"), function (el) {
       el.addEventListener("click", function () { openTask(el.dataset.task); });
+      // 键盘可达：卡片是 role=button，回车/空格要等价于点击（2026-12-01 审查）
+      el.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openTask(el.dataset.task); }
+      });
     });
   }
 
@@ -202,7 +206,7 @@
       pg.slice.map(function (t) {
         var a = t.article;
         var stage = a && a.stage ? a.stage : (a ? "已建稿" : "无稿");
-        return '<tr data-task="' + esc(t.id) + '" style="cursor:pointer">' +
+        return '<tr data-task="' + esc(t.id) + '" role="button" tabindex="0" style="cursor:pointer">' +
           "<td>" + esc(t.title) + "</td>" +
           '<td class="muted">' + esc((t.question_text || "—").slice(0, 28)) + "</td>" +
           '<td><span class="tag">' + esc(t.status_label) + "</span>" +
@@ -218,17 +222,26 @@
       "「发布」是已发布 / 全部发布记录。状态由这两者推导，不需要手工维护。</div>";
     Array.prototype.forEach.call(document.querySelectorAll("#taskTable tbody tr"), function (tr) {
       tr.addEventListener("click", function () { openTask(tr.dataset.task); });
+      tr.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openTask(tr.dataset.task); }
+      });
     });
   }
 
   // ---- 数据构成横幅 -----------------------------------------------------
 
   function renderProv() {
-    var p = state.provenance || {};
-    var demo = (p.seed || 0) + (p.demo || 0);
-    var real = (p.real || 0) + (p.manual || 0) + (p.ai || 0) + (p.import || 0);
-    var unknown = p.unknown || 0;
-    var none = p.none || 0;
+    // 按当前列表统计，不用后端全局 provenance——切「仅真实数据」或搜索后，
+    // 横幅必须跟列表条数一致，否则同页自相矛盾（2026-12-01 审查）。
+    var counts = {};
+    (state.items || []).forEach(function (t) {
+      var k = (t.provenance || {}).kind || "unknown";
+      counts[k] = (counts[k] || 0) + 1;
+    });
+    var demo = (counts.seed || 0) + (counts.demo || 0);
+    var real = (counts.real || 0) + (counts.manual || 0) + (counts.ai || 0) + (counts.import || 0);
+    var unknown = counts.unknown || 0;
+    var none = 0;
     if (!demo && !unknown) { $("provBanner").innerHTML = ""; return; }
     var parts = [];
     if (real) parts.push("真实 " + real + " 个");
@@ -555,7 +568,15 @@
     load();
   });
   $("q").addEventListener("keydown", function (e) {
-    if (e.key === "Enter") { state.q = this.value.trim(); load(); }
+    if (e.key === "Enter") {
+      state.q = this.value.trim();
+      // 搜索词也进 URL，刷新后不丢（与 dataScope 同口径，2026-12-01 审查）
+      var url = new URL(location.href);
+      if (state.q) url.searchParams.set("q", state.q);
+      else url.searchParams.delete("q");
+      history.replaceState(null, "", url);
+      load();
+    }
   });
   $("drawerClose").addEventListener("click", closeDrawer);
   $("scrim").addEventListener("click", closeDrawer);
@@ -565,8 +586,10 @@
 
   (async function () {
     // 数据范围从 URL 恢复，否则刷新后开关会跳回「全部」
-    var wanted = new URLSearchParams(location.search).get("data");
-    if (wanted === "real") { state.dataScope = "real"; $("dataScope").value = "real"; }
+    var params = new URLSearchParams(location.search);
+    if (params.get("data") === "real") { state.dataScope = "real"; $("dataScope").value = "real"; }
+    var savedQ = params.get("q") || "";
+    if (savedQ) { state.q = savedQ; $("q").value = savedQ; }
     await G.fillTrackers();
     state.tracker = G.tracker();
     await load();

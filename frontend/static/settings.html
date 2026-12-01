@@ -22,7 +22,7 @@
   dialog .dialog-body { padding: 14px 16px; }
   dialog .dialog-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--border); background: var(--subtle); }
   .channel-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 8px; }
-  .channel-cell { border: 1px solid var(--border); border-radius: 8px; padding: 8px 6px; min-width: 0; background: var(--surface); }
+  .channel-cell { border: 1px solid var(--border); border-radius: 8px; padding: 8px 6px; min-width: 0; background: var(--panel); }
   .channel-cell.off { background: var(--subtle); opacity: .72; }
   .channel-cell .n { font-size: var(--fs-label); font-weight: 600; overflow-wrap: anywhere; }
   .channel-cell .s { font-size: var(--fs-caption); color: var(--muted); margin-top: 3px; }
@@ -335,10 +335,12 @@ function renderDetail(d) {
   $("statusBadge").textContent = STATUS_TEXT[d.status] || d.status;
   $("scope").textContent = [d.brand.name, d.industry, d.region].filter(Boolean).join(" · ");
 
+  // 与品牌资产页同一套文案映射，别让用户看到 full/short 和「全称/简称」两种显示。
+  const ALIAS_TYPE = { full: "全称", short: "简称", en: "英文名", misspell: "常见错写" };
   const aliases = d.brand.aliases || [];
   $("aliases").innerHTML = aliases.length
     ? aliases.map((a) => `<span class="alias">${esc(a.alias)}
-        <span class="muted" style="font-size: var(--fs-caption)">${esc(a.alias_type)}</span>
+        <span class="muted" style="font-size: var(--fs-caption)">${esc(ALIAS_TYPE[a.alias_type] || a.alias_type)}</span>
         <button data-alias="${a.id}" title="删除别名" aria-label="删除 ${esc(a.alias)}">×</button></span>`).join("")
     : '<span class="muted" style="font-size:var(--fs-label)">还没有别名</span>';
 
@@ -695,8 +697,10 @@ $("competitors").addEventListener("click", async (e) => {
   } catch (err) { toast("移除竞品失败：" + err.message, "error"); }
 });
 
-$("exportFrom").addEventListener("change", updateExport);
-$("exportTo").addEventListener("change", updateExport);
+// 日期是全页口径：改了要同时更新导出链接和「采集渠道」网格，
+// 否则两处显示不同周期的样本数（2026-12-01 审查）。
+$("exportFrom").addEventListener("change", function () { updateExport(); loadChannels(state.tracker); });
+$("exportTo").addEventListener("change", function () { updateExport(); loadChannels(state.tracker); });
 
 $("newBtn").addEventListener("click", () => { $("newError").innerHTML = ""; $("newDialog").showModal(); });
 $("newCancel").addEventListener("click", () => $("newDialog").close());

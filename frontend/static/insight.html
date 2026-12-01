@@ -84,7 +84,13 @@
     }
     draw();
     requestAnimationFrame(draw);
-    window.addEventListener("resize", draw);
+    // 只绑一次监听器，从 state 读最新数据——每次查询都绑一个闭包会累积，
+    // 缩放时旧 draw 依次执行把新图盖回旧数据（2026-12-01 审查）。
+    if (!spark._resize) {
+      spark._resize = function () { if (spark._points) spark(spark._points); };
+      window.addEventListener("resize", spark._resize);
+    }
+    spark._points = points;
   }
 
   function sparkSVG(points, W, H) {

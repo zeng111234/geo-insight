@@ -311,7 +311,8 @@ class TaskPageContractTest(unittest.TestCase):
         self.assertIn('G.get("/trackers/" + t + "/tasks" + qs)', self.html)
         self.assertIn('"&q=" + encodeURIComponent(state.q)', self.html)
         self.assertIn('searchParams.set("data", "real")', self.html)
-        self.assertIn('new URLSearchParams(location.search).get("data")', self.html)
+        self.assertIn('new URLSearchParams(location.search)', self.html)
+        self.assertIn('params.get("data")', self.html, "数据范围要从 URL 恢复")
 
     def test_provenance_badge_uses_shared_classes(self):
         """来源徽标类名由 data_provenance.STYLES 规定，页面不许自己起名。"""
@@ -1034,6 +1035,25 @@ class AuditRound2TextContract(unittest.TestCase):
             end = src.find("\ndef ", start + 1)
             block = src[start:end if end > 0 else len(src)]
             self.assertIn("active_question_clause", block, f"{name} 没挂生效问题集谓词")
+
+    def test_medium_audit_fixes_hold(self):
+        """第二轮审查的中等项：500 不回显异常、键盘可达、变量有定义、搜索词入 URL。"""
+        root = PROJECT_ROOT / "frontend" / "static"
+        app_src = (PROJECT_ROOT / "backend" / "src" / "geo" / "api" / "app.py").read_text(encoding="utf-8")
+        tasks = (root / "tasks.html").read_text(encoding="utf-8")
+        insight = (root / "insight.html").read_text(encoding="utf-8")
+        settings = (root / "settings.html").read_text(encoding="utf-8")
+        theme = (root / "theme.css").read_text(encoding="utf-8")
+        self.assertIn('"message": "服务内部错误', app_src, "500 仍回显异常详情")
+        self.assertNotIn('"message": str(exc)', app_src)
+        self.assertIn('class="kcard" role="button" tabindex="0"', tasks, "看板卡片键盘不可达")
+        self.assertIn('if (e.key === "Enter"', tasks, "卡片没有键盘事件")
+        self.assertIn("spark._resize", insight, "趋势图每次查询都加监听，会累积")
+        self.assertIn('url.searchParams.set("q", state.q)', tasks, "搜索词没进 URL")
+        self.assertIn("ALIAS_TYPE", settings, "别名类型文案两页不一致")
+        # 用到的变量必须在唯一色板文件里有定义（site 的字体栈除外）
+        for var in ("--panel", "--text-strong", "--text-body", "--muted"):
+            self.assertIn(var + ":", theme, f"色板缺 {var}")
 
 
 if __name__ == "__main__":

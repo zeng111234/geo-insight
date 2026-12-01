@@ -113,11 +113,16 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             response = await call_next(request)
             status = response.status_code
             return response
-        except Exception as exc:  # noqa: BLE001
+        except Exception:  # noqa: BLE001
+            # 详细异常只进服务端日志，不回给客户端：str(exc) 会带 SQL、文件路径、
+            # 内部模块名（2026-12-01 审查）。request_id 供用户报障时对账。
+            import traceback
+
+            traceback.print_exc()
             return JSONResponse(
                 {
                     "code": "INTERNAL_ERROR",
-                    "message": str(exc),
+                    "message": "服务内部错误，请提供 request_id 联系管理员",
                     "request_id": request.state.request_id,
                 },
                 status_code=500,
