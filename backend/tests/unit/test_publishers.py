@@ -381,5 +381,42 @@ class XiaohongshuImageTabTest(unittest.TestCase):
         self.assertIn("未能切到「上传图文」tab", src)
 
 
+class BaijiahaoCalibrationTest(unittest.TestCase):
+    """百家号 2026-12-01 实测校准:旧 URL 失效 + 草稿残留 + 误报成功。"""
+
+    def _src(self):
+        from pathlib import Path
+        return (Path(__file__).resolve().parents[2] / "src" / "geo" / "publishers" / "baijiahao.py").read_text(encoding="utf-8")
+
+    def test_dead_url_replaced_by_editor_url(self):
+        src = self._src()
+        self.assertNotIn('HOME_URL = "https://baijiahao.baidu.com/builder/author/works/list"', src)
+        self.assertIn('/builder/rc/edit?type=news', src)
+
+    def test_login_check_no_longer_uses_works_list(self):
+        src = self._src()
+        self.assertNotIn('SELECTORS["works_list"]', src, "失效的作品列表选择器不该再参与判据")
+        self.assertIn("BACKEND_MARKERS", src)
+
+    def test_clears_draft_before_fill(self):
+        src = self._src()
+        self.assertIn("_clear_contenteditable", src, "不清草稿会混入上次内容")
+        self.assertIn("Control+A", src)
+
+    def test_success_requires_leaving_editor(self):
+        src = self._src()
+        self.assertIn('left_editor = "/edit" not in final_url', src,
+                      "停在编辑器页一律不算成功——静态「发布成功」文案会误报")
+
+    def test_check_login_via_cli(self):
+        """CLI check 现在应从失效误报变为真实判据(源码级守门,不依赖账号)。"""
+        src = self._src()
+        # 旧判据在 check_login 里是 `LOGIN_PATH not in url and "builder" in url`
+        # 这种实际代码行;注释里提到 builder 无妨,只锁死代码表达式不出现。
+        self.assertNotIn('LOGIN_PATH not in url and "builder" in url', src,
+                         "根 URL 不含 builder,旧判据永远误报失效")
+        self.assertIn("ok = _backend_ready(page)", src)
+
+
 if __name__ == "__main__":
     unittest.main()

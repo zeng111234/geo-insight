@@ -47,19 +47,30 @@ from geo.publishers._base import (
 
 use_utf8_console()
 
-HOME_URL = "https://baijiahao.baidu.com/builder/author/works/list"
+# 2026-12-01 登录态下实测校准:
+# - 旧 URL /builder/author/works/list 已 404(返回 errno 10001503 页面找不到),
+#   用它判登录会永远误报失效——改用根 URL + 后台内容判据。
+# - 编辑器直连 /builder/rc/edit?type=news 实测可用(有标题框+正文+发布按钮),
+#   不必再点已经藏起来的「发布作品」入口。
+HOME_URL = "https://baijiahao.baidu.com/"
+EDITOR_URL = "https://baijiahao.baidu.com/builder/rc/edit?type=news"
 LOGIN_PATH = "builder/theme/bjh/login"
+# 后台已登录的标志文字(2026-12-01 实测根 URL 渲染出这些),不依赖易变的选择器。
+BACKEND_MARKERS = ("内容管理", "发布作品", "作品管理")
 
-# 待实测校准:未登录态拿不到编辑器,以下按百家号创作后台常见结构给候选,
-# 匹配不到会明确报错引导 --show 核对,不会静默吞掉。
+# 2026-12-01 登录态下实测的选择器(均验证过 count>0 且可写):
 SELECTORS = {
     "login_hint": "[class*=login], [class*=qrcode], canvas",  # 未登录页特征(实测有二维码)
-    "works_list": "[class*=article-list], [class*=works], table tbody tr",  # 作品列表行(待校准)
-    # 候选选择器逐个尝试(Playwright 的 click 不接受逗号分隔的多 locator)。
-    "entry_button": ["text=发布内容", "a:has-text('写文章')", "button:has-text('发布')"],
-    "title_input": ["input[placeholder*='标题']", "textarea[placeholder*='标题']"],
-    "editor": "[contenteditable=true], .ql-editor",  # paste_html 内部用 CSS 选择器,逗号合法
-    "publish_button": ["button:has-text('发布')", "text=发布文章"],
+    # 登录判据:后台标志文字,不再用失效的 works_list(旧作品列表选择器)。
+    "backend_marker": "text=内容管理",
+    # 入口按钮保留但发布流程已改为直连 EDITOR_URL,这里仅作备用。
+    "entry_button": ["text=发布作品"],
+    # 标题框实测:不是 input,是 .client_pages_edit_components_titleInput 里的 contenteditable。
+    "title_input": [".client_pages_edit_components_titleInput [contenteditable=true]",
+                    ".client_pages_edit_components_titleInput"],
+    # 正文实测:[class*=FeEditorApp][contenteditable=true],验证可写。
+    "editor": "[class*=FeEditorApp][contenteditable=true]",
+    "publish_button": ["button:has-text('发布')"],
     "success_hint": "[class*=success]",  # 纯 CSS;text 判定在下方单独做
 }
 
@@ -97,6 +108,22 @@ def _is_login_page(page) -> bool:
     return LOGIN_PATH in page.url or page.locator(SELECTORS["login_hint"]).count() > 0
 
 
+def _backend_ready(page) -> bool:
+    """已登录判据:离开登录页 + 页面出现后台标志文字。
+
+    2026-12-01 修正:旧判据用 works_list 选择器 + "builder" in url,
+    但作品列表 URL 已 404(返回 errno JSON),根 URL 也不含 "builder" 路径,
+    导致登录成功却永远误报失效。改用实测可见的后台文字,不依赖易变 URL/选择器。
+    """
+    if _is_login_page(page):
+        return False
+    try:
+        body = page.locator("body").inner_text(timeout=5000)
+        return any(marker in body for marker in BACKEND_MARKERS)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def login_flow() -> bool:
     """打开百家号登录页,等扫码完成,会话持久化在 profile。"""
     with sync_playwright() as pw:
@@ -118,9 +145,8 @@ def login_flow() -> bool:
             deadline = time.time() + 300
             while time.time() < deadline:
                 page.wait_for_timeout(5000)
-                # 必须同时:离开登录页 + 后台 URL + 页面真有内容(空壳不算)。
-                if (LOGIN_PATH not in page.url and "builder" in page.url
-                        and page.locator(SELECTORS["works_list"]).count() > 0):
+                # 离开登录页 + 后台标志文字出现(2026-12-01 修正,旧 works_list 判据已失效)。
+                if _backend_ready(page):
                     print(f"检测到登录(后台内容已渲染): {page.url}")
                     page.wait_for_timeout(3000)
                     break
@@ -142,9 +168,7 @@ def check_login() -> bool:
             page.goto(HOME_URL, wait_until="domcontentloaded", timeout=60000)
             page.wait_for_timeout(6000)
             url = page.url
-            ok = (LOGIN_PATH not in url and "builder" in url
-                  and page.locator(SELECTORS["works_list"]).count() > 0
-                  and page.locator(SELECTORS["login_hint"]).count() == 0)
+            ok = _backend_ready(page)
             print(f"URL: {url}")
             print(f"登录态: {'有效 ✓(后台内容已渲染)' if ok else '已失效(空白壳或登录页),请重新运行 login'}")
             return ok
@@ -167,9 +191,11 @@ def publish_draft(draft_path: str, headless: bool = True) -> dict[str, Any]:
         ctx = _launch(pw, headless=headless)
         page = ctx.new_page()
         try:
+            # 2026-12-01:直连编辑器 URL(实测可用),旧作品列表 URL 已 404。
+            # 先确认登录态,再进编辑器——避免把 404 页面误当成"已登录"。
             page.goto(HOME_URL, wait_until="domcontentloaded", timeout=60000)
-            page.wait_for_timeout(6000)
-            if _is_login_page(page) or page.locator(SELECTORS["works_list"]).count() == 0:
+            page.wait_for_timeout(5000)
+            if not _backend_ready(page):
                 return {"status": "not_logged_in", "reason": "登录态失效,先运行 login"}
 
             # 风控闸门(2026-11-30 迁移自 video 项目):只检测文案、只暂停,
@@ -182,12 +208,30 @@ def publish_draft(draft_path: str, headless: bool = True) -> dict[str, Any]:
                     "reason": f"平台提示「{marker}」:已停止发布,请在浏览器里人工处理后再试(本工具不破解验证码)",
                 }
 
-            # 从作品页点「发布内容」进编辑器(SPA 路由,直连编辑器 URL 易被弹回)。
-            if not _click_first(page, SELECTORS["entry_button"]):
-                return {"status": "rejected", "reason": "发布入口未找到(选择器待校准,--show 核对 SELECTORS)"}
-            page.wait_for_timeout(5000)
-            editor = ctx.pages[-1] if len(ctx.pages) > 1 else page
-            editor.wait_for_timeout(2000)
+            # 2026-12-01:直连编辑器 URL(实测可用)。旧「发布作品」入口是隐藏节点,
+            # locator.click 超时;直连更稳,省掉一次 SPA 跳转。
+            editor = page
+            editor.goto(EDITOR_URL, wait_until="domcontentloaded", timeout=60000)
+            editor.wait_for_timeout(6000)
+            if _is_login_page(editor):
+                return {"status": "not_logged_in", "reason": "进编辑器时被弹回登录页,会话失效"}
+
+            # 2026-12-01 实测坑:百家号编辑器会自动恢复上次的草稿。不清空就填,
+            # 新内容会和旧草稿混在一起(甚至只留下旧内容),发布的不是本次文章。
+            # 填之前显式清空标题与正文两个 contenteditable。
+            def _clear_contenteditable(sel: str) -> None:
+                try:
+                    el = editor.locator(sel).first
+                    if el.count() > 0:
+                        el.click(timeout=4000)
+                        editor.keyboard.press("Control+A")
+                        editor.keyboard.press("Delete")
+                        editor.wait_for_timeout(300)
+                except Exception:  # noqa: BLE001  清空失败交给后面填写判据兜底
+                    pass
+
+            _clear_contenteditable(SELECTORS["title_input"][0])
+            _clear_contenteditable(SELECTORS["editor"])
 
             # 拟人节奏:关键动作之间随机等待(video 项目实测 800~2500ms),
             # 避免机器速度的连击——固定间隔本身也是自动化特征。
@@ -198,6 +242,14 @@ def publish_draft(draft_path: str, headless: bool = True) -> dict[str, Any]:
             human_pause(editor)
             if not paste_html(editor, SELECTORS["editor"], draft.get("content_html", "")):
                 return {"status": "rejected", "reason": "正文写入失败:编辑器选择器待校准,请 --show 核对"}
+
+            # 填后校验:标题/正文必须真的出现在编辑器里,否则拒绝发布(不发布空稿)。
+            typed_title = editor.locator(SELECTORS["title_input"][0]).first.inner_text(timeout=5000)
+            if title[:8] not in typed_title:
+                return {"status": "rejected", "reason": f"标题写入校验失败:期望含「{title[:8]}」,实际「{typed_title[:20]}」"}
+            body_text = editor.locator(SELECTORS["editor"]).first.inner_text(timeout=5000)
+            if len(body_text.strip()) < 10:
+                return {"status": "rejected", "reason": f"正文写入校验失败:编辑器只有 {len(body_text.strip())} 字(草稿恢复/写入未生效)"}
 
             # 点最终发布前再查一次风控:填表耗时期间可能弹出验证。
             human_pause(editor)
@@ -213,9 +265,16 @@ def publish_draft(draft_path: str, headless: bool = True) -> dict[str, Any]:
             editor.wait_for_timeout(int(draft.get("wait_seconds", 30)) * 1000)
 
             final_url = editor.url
-            succeeded = (editor.locator(SELECTORS["success_hint"]).count() > 0
-                         or editor.get_by_text("发布成功").count() > 0
-                         or "success" in final_url.lower())
+            # 2026-12-01 实测坑:编辑器页面上本来就有「发布成功」等静态文案,
+            # 用 get_by_text/[class*=success] 判定会误报 published(实际作品列表 0 篇)。
+            # 收紧为:必须离开编辑器页(/edit 不在 URL)才算真发出去;否则一律 unknown。
+            left_editor = "/edit" not in final_url
+            succeeded = left_editor and (
+                editor.locator(SELECTORS["success_hint"]).count() > 0
+                or editor.get_by_text("发布成功", exact=True).count() > 0
+                or "success" in final_url.lower()
+                or "content" in final_url  # 跳到作品管理页
+            )
             return {
                 "status": "published" if succeeded else "unknown",
                 "final_url": final_url,
