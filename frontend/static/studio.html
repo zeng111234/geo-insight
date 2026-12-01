@@ -24,6 +24,12 @@
   }
   header.top h1 { font-size: var(--fs-title); margin: 0; font-weight: 600; color: #232838; }
   header.top .sub { color: var(--muted); font-size: var(--fs-label); }
+  /* 成稿客户切换：紧凑下拉，跟 article-sort 同一套视觉语言。 */
+  header.top .tracker-pick { display: inline-flex; align-items: center; gap: 6px;
+    color: var(--muted); font-size: var(--fs-label); }
+  header.top .tracker-pick select { padding: 4px 8px; border: 1px solid var(--border);
+    border-radius: 999px; background: var(--panel); color: var(--text-strong);
+    font-size: var(--fs-label); max-width: 220px; cursor: pointer; }
   .spacer { margin-left: auto; }
   .pill { border: 1px solid var(--border); background: var(--panel-2); border-radius: 999px; padding: 3px 10px; font-size: var(--fs-label); color: var(--muted); }
   button {
@@ -393,6 +399,10 @@ if (location.protocol === "file:") {
   <main>
     <header class="top">
       <h1>内容工作室</h1>
+      <!-- 成稿客户切换：生成/新建/批量生成都落到当前选中的对象，不再写死演示律所。 -->
+      <label class="tracker-pick" for="trackerSwitch">成稿客户
+        <select id="trackerSwitch" aria-label="切换成稿客户"></select>
+      </label>
       <span class="sub" id="trackerLabel">加载中…</span>
       <span class="spacer"></span>
       <span class="pill">人工成稿 · 系统只做事实核对与合规提示</span>
@@ -550,7 +560,9 @@ if (location.protocol === "file:") {
 const API = (location.protocol === "file:" ? "http://127.0.0.1:8123" : "") + "/v1";
 // 从机会分「写这篇」跳过来时带 tracker——真实采集的试点对象必须能落草稿，
 // 不能把所有文章都塞进写死的演示对象（后端会拒问题归属）。
-const TRACKER = new URLSearchParams(location.search).get("tracker")
+// 2026-12-01：改成 let——顶部「成稿客户」下拉切换后，生成/新建/批量生成
+// 全部落到新对象。后端 prompt 本来就按对象资料动态取，前端不该写死律所。
+let TRACKER = new URLSearchParams(location.search).get("tracker")
   || "11111111-1111-1111-1111-111111111111";
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -885,6 +897,24 @@ function renderTitleCandidates(titles, current) {
     var picked = (t === current) ? " picked" : "";
     return '<button type="button" class="' + picked.trim() + '" data-title="' + esc(t) + '">' + esc(t) + '</button>';
   }).join("");
+}
+
+// 切到没有文章的新客户时清空编辑器——否则旧客户的稿子留在输入框里，
+// 用户以为在给新客户写，一保存就串对象（2026-12-01 审查）。
+function clearEditor() {
+  state.articleId = null;
+  state.article = null;
+  state.titleCandidates = [];
+  $("title").value = "";
+  $("body").value = "";
+  $("bodyPreview").innerHTML = "";
+  $("draftMeta").textContent = "";
+  $("saveState").textContent = "";
+  $("titleCandidates").innerHTML = "";
+  $("requirements").innerHTML = '<span class="empty">该客户还没有稿件。点「✦ AI 生成文章」开始写第一篇。</span>';
+  $("reqMeta").textContent = "";
+  $("imageGrid").innerHTML = "";
+  $("imageState").textContent = "";
 }
 
 function renderEditor(a) {
@@ -1479,15 +1509,57 @@ async function selectArticle(id) {
   renderStages();
 }
 
-// 顶部对象名要跟当前 TRACKER 走——从机会分跳到试点对象时不能还显示演示对象名。
+// 顶部客户下拉：列出全部监控对象，当前 TRACKER 选中。
+// 用对象名而非品牌名：试点对象和演示对象可能同品牌，显示品牌会让用户
+// 分不清自己在给哪个对象写稿（真实数据就在试点对象）。
 async function loadTrackerLabel() {
   try {
     const data = await api("/trackers");
-    const cur = (data.items || []).find(function (t) { return t.id === TRACKER; });
-    // 用对象名而非品牌名：试点对象和演示对象可能同品牌，显示品牌会让用户
-    // 分不清自己在哪个对象里写稿（真实数据就在试点对象）。
-    if (cur) $("trackerLabel").textContent = (cur.name || cur.brand_name) + " · 内容成稿与发布";
+    const items = data.items || [];
+    state.trackers = items;
+    const sel = $("trackerSwitch");
+    if (sel) {
+      sel.innerHTML = items.map(function (t) {
+        return '<option value="' + esc(t.id) + '"' + (t.id === TRACKER ? " selected" : "") + ">" +
+          esc(t.name || t.brand_name || t.id) + "</option>";
+      }).join("");
+      // URL 带了不在列表里的 tracker（比如库被重置过）：补一个占位项，
+      // 让下拉显示与 TRACKER 一致，别让选中值和显示对不上。
+      if (TRACKER && !items.some(function (t) { return t.id === TRACKER; })) {
+        sel.insertAdjacentHTML("afterbegin", '<option value="' + esc(TRACKER) + '" selected>（当前对象）</option>');
+      }
+    }
+    updateTrackerLabel();
   } catch (e) { /* 名字读不到不影响主流程，保留默认文案 */ }
+}
+
+function updateTrackerLabel() {
+  const items = state.trackers || [];
+  const cur = items.find(function (t) { return t.id === TRACKER; });
+  if (cur) $("trackerLabel").textContent = (cur.name || cur.brand_name) + " · 内容成稿与发布";
+}
+
+// 切换成稿客户：更新 TRACKER + URL，重置问题缓存并清空当前文章。
+// 不清空会串对象——用户以为在给新客户写，编辑器里其实还是旧客户的稿子。
+async function switchTracker(id) {
+  if (!id || id === TRACKER) return;
+  TRACKER = id;
+  var url = new URL(location.href);
+  url.searchParams.set("tracker", id);
+  url.searchParams.delete("article");   // 旧客户的文章不该被当成新客户的当前稿
+  history.replaceState({}, "", url);
+  updateTrackerLabel();
+  questionOptionsLoaded = false;        // 强制重拉新问题列表
+  state.articleId = null;
+  state.article = null;
+  state.titleCandidates = [];
+  // 当前打开的新建面板属于旧客户，关掉避免把旧问题带过去
+  const panel = $("newPanel");
+  if (panel) panel.style.display = "none";
+  await ensureQuestions();
+  await load();
+  toast("已切换到「" + ((state.trackers || []).find(function (t) { return t.id === id; }) || {}).name
+    + "」，后续生成会落到这个客户");
 }
 
 // 重新拉一次分组数据：新建/生成草稿后要让新稿出现在对应客户块里。
@@ -1511,14 +1583,20 @@ async function load() {
     state.articles = state.clients.reduce(function (acc, c) { return acc.concat(c.articles); }, []);
     renderChannels();
     renderGroupedArticles();
-    if (!state.articles.length) return; // 全部客户都还没稿子，列表已渲染出空客户块
     const wanted = new URLSearchParams(location.search).get("article");
-    // 优先恢复 URL 里的文章；否则取当前对象的第一篇；都没有就取全局第一篇。
-    const first = state.articles.some(function (a) { return a.id === wanted; })
-      ? wanted
-      : ((state.clients.find(function (c) { return c.tracker_id === TRACKER && c.articles.length; }) || { articles: [] })
-          .articles[0] || state.articles[0]).id;
-    await selectArticle(first);
+    // 显式 ?article= 深链接仍可打开任意客户的文章（分享链接场景）。
+    // 但没有深链接时只取当前客户自己的稿子——不能回退到全局第一篇，
+    // 否则切到没稿的客户会把别的客户文章塞进编辑器，用户一保存就串对象。
+    if (state.articles.some(function (a) { return a.id === wanted; })) {
+      await selectArticle(wanted);
+      return;
+    }
+    const mine = (state.clients.find(function (c) { return c.tracker_id === TRACKER && c.articles.length; }) || { articles: [] }).articles;
+    if (mine.length) {
+      await selectArticle(mine[0].id);
+    } else {
+      clearEditor();   // 当前客户 0 篇：显示空态，不越界加载别人的稿
+    }
   } catch (e) {
     $("articleBar").innerHTML = '<span class="err" style="color:var(--red)">读取失败：' + esc(e.message) + "</span>";
     toast("加载失败：" + e.message + "（确认 start.bat 已启动，并从 http://127.0.0.1:8123/studio 打开）", "error");
@@ -1971,6 +2049,11 @@ $("previewToggle").addEventListener("change", togglePreview);
 $("industryFilter").addEventListener("change", function () {
   state.industryFilter = this.value;
   renderGroupedArticles();
+});
+
+// 成稿客户切换：事件委托到下拉本身，只绑一次。
+$("trackerSwitch").addEventListener("change", function () {
+  switchTracker(this.value);
 });
 
 load();

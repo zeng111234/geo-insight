@@ -1056,5 +1056,59 @@ class AuditRound2TextContract(unittest.TestCase):
             self.assertIn(var + ":", theme, f"色板缺 {var}")
 
 
+class StudioClientSwitchContractTest(unittest.TestCase):
+    """客户切换栏：生成必须落到当前选中对象，不能写死演示律所。
+
+    2026-12-01：库里有教培/GEO服务/律所等多个客户，工作室却把 TRACKER 写死成
+    辽宁辽征律所——所有文章都给律所生成，别的客户永远没稿。后端 prompt 本来就
+    按对象资料动态取，卡点只在前端常量。这里守住切换链路不被回退。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.html = STUDIO.read_text(encoding="utf-8")
+
+    def test_client_switch_exists(self):
+        self.assertIn('id="trackerSwitch"', self.html, "顶部缺成稿客户下拉")
+        self.assertIn("成稿客户", self.html, "下拉缺可见标签")
+        self.assertIn('for="trackerSwitch"', self.html, "label 未关联下拉（可访问性）")
+
+    def test_tracker_is_mutable(self):
+        self.assertIn("let TRACKER =", self.html, "TRACKER 又变成不可切换的常量了")
+        self.assertNotIn("const TRACKER =", self.html)
+
+    def test_switch_resets_question_cache_and_current_article(self):
+        # 切客户不清缓存/文章会串对象：问题下拉还是旧客户的，编辑器里
+        # 还是旧客户的稿子，用户以为在给新客户写。
+        switch = self.html[self.html.index("async function switchTracker"):]
+        switch = switch[:switch.index("\n}\n") + 3]
+        self.assertIn("TRACKER = id", switch, "切换没更新当前对象")
+        self.assertIn("questionOptionsLoaded = false", switch, "切换没重拉问题列表")
+        self.assertIn("state.articleId = null", switch, "切换没清空当前文章")
+        self.assertIn('url.searchParams.set("tracker", id)', switch, "切换没同步 URL")
+
+    def test_all_generate_calls_use_current_tracker(self):
+        # 三个生成/新建入口都必须走变量 TRACKER（跟着下拉走），不能出现写死的演示 ID。
+        self.assertEqual(self.html.count('"/trackers/" + TRACKER + "/articles'),
+                         4, "生成/新建入口没全部跟随当前对象")
+        self.assertNotIn('"/trackers/11111111-1111-1111-1111-111111111111/articles', self.html)
+
+    def test_dropdown_filled_from_trackers_api(self):
+        label_fn = self.html[self.html.index("async function loadTrackerLabel"):]
+        label_fn = label_fn[:label_fn.index("\n}\n") + 3]
+        self.assertIn('api("/trackers")', label_fn, "下拉选项不是从真实对象列表来")
+        self.assertIn('t.id === TRACKER ? " selected"', label_fn, "当前对象没被选中")
+
+    def test_no_cross_client_article_fallback(self):
+        # 切到没稿的客户时，load() 不能回退加载全局第一篇（别的客户的稿），
+        # 否则编辑器显示 A 客户文章、用户却在给 B 客户写——保存即串对象。
+        self.assertIn("function clearEditor()", self.html, "缺清编辑器函数")
+        load_fn = self.html[self.html.index("async function load()"):]
+        load_fn = load_fn[:load_fn.index("\n}\n") + 3]
+        self.assertIn("clearEditor()", load_fn, "当前客户无稿时没清空编辑器")
+        self.assertNotIn("state.articles[0]", load_fn, "仍在回退到全局第一篇（串客户）")
+        self.assertIn("c.tracker_id === TRACKER", load_fn, "没有按当前客户取稿")
+
+
 if __name__ == "__main__":
     unittest.main()
