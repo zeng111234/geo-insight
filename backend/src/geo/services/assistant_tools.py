@@ -69,16 +69,11 @@ def _check_tracker(conn, tracker_id: str, tenant_id: str) -> dict:
 
 
 def _question_owner(conn, question_id: str, tenant_id: str) -> dict:
-    row = conn.execute(
-        """SELECT q.id, q.text, qs.tracker_id FROM question q
-           JOIN question_set qs ON qs.id = q.question_set_id
-           JOIN tracker t ON t.id = qs.tracker_id
-           WHERE q.id = ? AND t.tenant_id = ?""",
-        (question_id, tenant_id),
-    ).fetchone()
+    # 归属校验统一走 repository，与 HTTP 路由同一份实现，避免两边口径分叉。
+    row = config_repo.question_owner(conn, question_id, tenant_id)
     if not row:
         raise ToolError("NOT_FOUND", "问题不存在（或不属于当前账号）")
-    return dict(row)
+    return row
 
 
 def _article_owner(conn, article_id: str, tenant_id: str) -> dict:
@@ -92,12 +87,12 @@ def _article_owner(conn, article_id: str, tenant_id: str) -> dict:
 
 
 def _channel_owner(conn, channel_id: str, tenant_id: str) -> dict:
-    row = conn.execute(
-        "SELECT * FROM channel WHERE id = ? AND tenant_id = ?", (channel_id, tenant_id)
-    ).fetchone()
-    if not row:
+    # 表名是 channel_account，不是 channel；且 repo.get_channel 本身不校验租户，
+    # 必须自己比对 tenant_id（与 app.py publish_article 同款）。
+    ch = repo.get_channel(conn, channel_id)
+    if not ch or ch["tenant_id"] != tenant_id:
         raise ToolError("NOT_FOUND", "渠道账号不存在（或不属于当前账号）")
-    return dict(row)
+    return ch
 
 
 def _clip(value: Any) -> Any:
@@ -328,25 +323,86 @@ def _delete_tracker(conn, tenant_id, args):
 
 
 def _publish_article(conn, tenant_id, args):
-    """发任务入队；真正的锁/状态校验在 API 层，工具层做同等价校验。"""
-    from geo.services import publish_service
+    """发任务入队并派 worker，语义与 app.py publish_article 完全一致。
 
-    a = _article_owner(conn, args["article_id"], tenant_id)
+    2026-12-01 修：旧实现查了不存在的 channel 表、把渠道 id 数组直接传给
+    要 dict 列表的 create_publications、把返回的 tuple 当 dict 用——确认执行
+    必然 500。这里对齐 API 路径的参数形态、锁责任分界与 worker 派发。
+    """
+    from geo.services import publish_service
+    from geo.settings import settings
+
+    _article_owner(conn, args["article_id"], tenant_id)  # 先校验归属
+    article = repo.get_article(conn, args["article_id"])  # 发布需要完整字段（title/images）
     channel_ids = args.get("channel_ids") or []
     if not isinstance(channel_ids, list) or not channel_ids:
         raise ToolError("VALIDATION_ERROR", "需要 channel_ids 非空数组")
+
+    # 逐个校验渠道归属/状态/标题，全部通过才入队——不留半套记录。
+    targets, blocked = [], []
     for cid in channel_ids:
-        ch = _channel_owner(conn, cid, tenant_id)
-        if ch.get("status") != "connected":
-            raise ToolError("NOT_CONNECTED", f"渠道 {ch.get('platform_name') or cid} 未连接")
-        if publish_service.channel_busy(ch.get("platform_key") or ""):
-            raise ToolError("BUSY", f"渠道 {ch.get('platform_name') or cid} 正忙")
-    article = repo.get_article(conn, args["article_id"])
-    created_at = _iso_now()
-    result = repo.create_publications(conn, article["id"], channel_ids, created_at)
-    for pub in result.get("created", []):
-        publish_service.spawn_publication_worker(pub["id"], pub.get("platform_key"), article)
-    return {"article_id": article["id"], "queued": result.get("created", []), "integration": "real"}
+        try:
+            ch = _channel_owner(conn, str(cid), tenant_id)
+        except ToolError:
+            blocked.append(f"{cid}: 渠道不存在或不属于当前账号")
+            continue
+        if ch["status"] != "connected":
+            blocked.append(f"{ch['platform_name']}: 状态 {ch['status']}")
+            continue
+        title_err = publish_service.title_error(ch["platform_key"], article["title"])
+        if title_err:
+            blocked.append(f"{ch['platform_name']}: {title_err}")
+            continue
+        targets.append(ch)
+    if blocked:
+        raise ToolError("CHANNEL_NOT_CONNECTED", "存在不可发布渠道，未发起任何发布：" + "；".join(blocked))
+
+    # 锁按 platform_key 粒度，同平台多账号去重，避免自己锁自己。
+    locked_keys: list[str] = []
+    if settings.publish_worker_enabled:
+        for ch in targets:
+            key = ch["platform_key"]
+            if key in locked_keys:
+                continue
+            if not publish_service.try_channel_lock(key):
+                for k in locked_keys:
+                    publish_service.release_channel_lock(k)
+                raise ToolError("CHANNEL_BUSY", f"{ch['platform_name']} 正在登录或发布中")
+            locked_keys.append(key)
+
+    try:
+        # create_publications 要 channel dict 列表、返回 (created, requeued, existing) 三元组。
+        created, requeued, existing = repo.create_publications(
+            conn, article["id"], targets, _iso_now()
+        )
+        to_dispatch = [*created, *requeued]
+        pub_channels = repo.get_publication_channels(conn, to_dispatch) if to_dispatch else []
+    except Exception:
+        for k in locked_keys:
+            publish_service.release_channel_lock(k)
+        raise
+
+    # 锁由 worker 收尾释放；本轮全是 existing 没有 worker 时要自己归还。
+    key_of = {ch["id"]: ch["platform_key"] for ch in targets}
+    dispatched_keys: set[str] = set()
+    if settings.publish_worker_enabled and pub_channels:
+        for row in pub_channels:
+            key = key_of[row["channel_id"]]
+            dispatched_keys.add(key)
+            publish_service.spawn_publication_worker(row["id"], key, article)
+    for key in locked_keys:
+        if key not in dispatched_keys:
+            publish_service.release_channel_lock(key)
+
+    return {
+        "article_id": article["id"],
+        "status": "queued",
+        "created": created,
+        "requeued": requeued,
+        "existing": existing,
+        "integration": "real",
+        "worker": settings.publish_worker_enabled,
+    }
 
 
 # ---------------------------------------------------------------- 工具表

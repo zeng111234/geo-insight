@@ -2246,6 +2246,11 @@ async def question_tier(request: Request):
         return _error(request, "VALIDATION_ERROR", "text must be a string")
     conn = db.connect()
     try:
+        # 三条 question 写路径只接 question_id，必须自己查归属（2026-12-01 审查 P0）。
+        if not config_repo.question_owner(
+            conn, request.path_params["question_id"], _tenant(request)
+        ):
+            return _error(request, "NOT_FOUND", "question not found", 404)
         result = {}
         try:
             if text is not None:
@@ -2277,10 +2282,30 @@ async def question_delete(request: Request):
     """
     conn = db.connect()
     try:
-        deleted = config_repo.delete_question(conn, request.path_params["question_id"])
+        tenant_id = _tenant(request)
+        question_id = request.path_params["question_id"]
+        # 归属校验 + 审计同事务：删问题会连带清掉答案/引用/报告关联，
+        # 不能只凭一个 question_id 就动手，事后也要能查到删了什么。
+        owner = config_repo.question_owner(conn, question_id, tenant_id)
+        if not owner:
+            return _error(request, "NOT_FOUND", "question not found", 404)
+        deleted = config_repo.delete_question(conn, question_id)
         if deleted is None:
             return _error(request, "NOT_FOUND", "question not found", 404)
+        audit_service.record(
+            conn,
+            tenant_id=tenant_id,
+            actor_id=_actor_id(request),
+            action="question.delete",
+            object_type="question",
+            object_id=question_id,
+            before={**owner, **deleted},
+        )
+        conn.commit()
         return JSONResponse(deleted)
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 

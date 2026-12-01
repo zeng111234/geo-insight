@@ -237,11 +237,16 @@ def seed(include_demo_publications: bool = True) -> dict:
             "task_event",
             "task",
             "publication",
+            # 018/020/021 后续迁移加的表也要清。answer_correction / article_stage
+            # 虽有 ON DELETE CASCADE，显式列出来才不依赖 SQLite 的级联行为。
+            "article_stage",
             "article_fact",
             "article",
             "channel_account",
+            "credit_ledger",
             "citation",
             "mention",
+            "answer_correction",
             "answer_block",
             "answer",
             # 必须在 answer 之后：answer.import_batch_id 指向它
@@ -251,6 +256,10 @@ def seed(include_demo_publications: bool = True) -> dict:
             "sampling_plan",
             "question",
             "question_set",
+            # tracker_asset 外键指向 tracker 且无级联——漏掉它，seed() 在
+            # 「上传过客户资产的库」上必撞 FOREIGN KEY constraint failed。
+            # 2026-12-01 全量测试 3 条红的根因就是这个。
+            "tracker_asset",
             "tracker",
             "competitor",
             "competitor_set",

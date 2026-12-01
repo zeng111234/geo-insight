@@ -179,5 +179,77 @@ class ToolLoopTest(unittest.TestCase):
         )
 
 
+class DangerousChannelToolTest(unittest.TestCase):
+    """渠道危险工具必须真能执行，不能一确认就 500（2026-12-01 审查 P0）。
+
+    旧实现查了不存在的 channel 表、参数形态全错。这里端到端验证：
+    建号 → 连接 → 确认执行发布 → 返回合法结构、无异常。
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.conn = fixtures.build_minimal_db(Path(self._tmp.name) / "t.db")
+        self.addCleanup(self.conn.close)
+        from geo.repositories import sqlite_repository as repo
+        from geo.services import content_service
+        from geo.settings import settings
+
+        self.repo = repo
+        self.settings = settings
+        self.old_worker = settings.publish_worker_enabled
+        object.__setattr__(settings, "publish_worker_enabled", False)  # 不派真线程
+        self.addCleanup(lambda: object.__setattr__(settings, "publish_worker_enabled", self.old_worker))
+
+        # connected 的微信渠道（标题校验通过）
+        self.ch = repo.create_channel(self.conn, fixtures.TENANT, "wechat", "微信公众号", "测试号")
+        self.conn.execute(
+            "UPDATE channel_account SET status='connected' WHERE id=?", (self.ch["id"],)
+        )
+        self.conn.commit()
+        self.article = content_service.create_article(
+            self.conn, fixtures.TRACKER, fixtures.TENANT,
+            {"title": "一篇用于测试的正常标题", "body": "正文内容"},
+        )
+
+    def test_channel_owner_uses_real_table_and_tenant(self):
+        found = tools._channel_owner(self.conn, self.ch["id"], fixtures.TENANT)
+        self.assertEqual(found["id"], self.ch["id"])
+        with self.assertRaises(tools.ToolError) as ctx:
+            tools._channel_owner(self.conn, self.ch["id"], OTHER_TENANT)
+        self.assertEqual(ctx.exception.code, "NOT_FOUND")
+
+    def test_delete_channel_executes_after_confirmation(self):
+        result = tools.execute(self.conn, "delete_channel", {"channel_id": self.ch["id"]}, fixtures.TENANT)
+        token = result["confirm_token"]
+        done = tools.execute_confirmed(self.conn, token, fixtures.TENANT)
+        self.assertTrue(done["deleted"])
+        self.assertIsNone(self.repo.get_channel(self.conn, self.ch["id"]))
+
+    def test_publish_article_executes_after_confirmation(self):
+        result = tools.execute(
+            self.conn, "publish_article",
+            {"article_id": self.article["id"], "channel_ids": [self.ch["id"]]}, fixtures.TENANT,
+        )
+        self.assertTrue(result["need_confirmation"])
+        done = tools.execute_confirmed(self.conn, result["confirm_token"], fixtures.TENANT)
+        self.assertEqual(done["status"], "queued")
+        self.assertEqual(len(done["created"]), 1, "应真建一条 publication")
+        self.assertIn("worker", done, "返回结构要像 API 一样完整")
+
+    def test_publish_rejects_disconnected_channel(self):
+        self.conn.execute(
+            "UPDATE channel_account SET status='disconnected' WHERE id=?", (self.ch["id"],)
+        )
+        self.conn.commit()
+        result = tools.execute(
+            self.conn, "publish_article",
+            {"article_id": self.article["id"], "channel_ids": [self.ch["id"]]}, fixtures.TENANT,
+        )
+        with self.assertRaises(tools.ToolError) as ctx:
+            tools.execute_confirmed(self.conn, result["confirm_token"], fixtures.TENANT)
+        self.assertEqual(ctx.exception.code, "CHANNEL_NOT_CONNECTED")
+
+
 if __name__ == "__main__":
     unittest.main()

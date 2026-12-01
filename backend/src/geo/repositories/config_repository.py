@@ -587,6 +587,23 @@ def delete_question(conn: sqlite3.Connection, question_id: str) -> dict | None:
     return result
 
 
+def question_owner(conn: sqlite3.Connection, question_id: str, tenant_id: str) -> dict | None:
+    """按 question_id 查归属。没有 tenant_id 参数的 question 写操作必须先调它。
+
+    2026-12-01 审查 P0：这三条写路径只接 question_id，HTTP 路由一度不做
+    归属校验，知道 id 就能改/删别人的问题。助手工具早有等价校验，提到这里共享。
+    """
+    row = conn.execute(
+        """SELECT q.id, q.text, q.question_set_id, qs.tracker_id, t.tenant_id
+           FROM question q
+           JOIN question_set qs ON qs.id = q.question_set_id
+           JOIN tracker t ON t.id = qs.tracker_id
+           WHERE q.id = ? AND t.tenant_id = ?""",
+        (question_id, tenant_id),
+    ).fetchone()
+    return dict(row) if row else None
+
+
 def update_question_tier(
     conn: sqlite3.Connection, question_id: str, tier: str, now: str
 ) -> dict | None:

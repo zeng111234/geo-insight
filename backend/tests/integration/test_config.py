@@ -31,6 +31,19 @@ class ConfigFlowTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.conn.close()
 
+    def test_question_owner_enforces_tenant(self):
+        """问题写路径只接 question_id，归属校验必须挡住跨租户（2026-12-01 P0）。"""
+        row = self.conn.execute("SELECT id FROM question LIMIT 1").fetchone()
+        qid = row["id"]
+        self.assertIsNotNone(
+            config.question_owner(self.conn, qid, TENANT),
+            "本租户的问题必须能查到归属",
+        )
+        self.assertIsNone(
+            config.question_owner(self.conn, qid, "00000000-0000-0000-0000-000000000099"),
+            "别的租户查同一条问题必须返回 None",
+        )
+
     def test_question_import_dedupes_exact_duplicates(self):
         items = [
             {"text": "沈阳哪一家律所最专业", "tier": "core"},
