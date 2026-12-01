@@ -168,13 +168,16 @@ def _parse_message(body: dict) -> dict:
             search_blocks += 1
 
         elif block_type == "web_search_tool_result":
-            # 只作旁证：补 site_name / page_age，不当作"答案引用了"。
+            # 只作旁证：补 site_name / page_age / snippet，不当作"答案引用了"。
+            # snippet 是这条信源的内容摘要——写稿时模型要靠它知道信源说了什么，
+            # 只有 URL+标题写出来的文章必然空泛。
             for item in block.get("content") or []:
                 if isinstance(item, dict) and item.get("url"):
                     results_by_url[item["url"]] = {
                         "title": item.get("title"),
                         "site_name": item.get("site_name"),
                         "page_age": item.get("page_age"),
+                        "snippet": item.get("snippet"),
                     }
 
         elif block_type == "text":
@@ -193,6 +196,7 @@ def _parse_message(body: dict) -> dict:
                 "title": cite.get("title") or side.get("title"),
                 "site_name": side.get("site_name"),
                 "published_at": side.get("page_age"),
+                "snippet": side.get("snippet"),
             }
         )
 

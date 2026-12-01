@@ -208,10 +208,25 @@ def _style_block(style_key: str) -> str:
 # 爆款的结构感来自「小标题 + 短段 + 清单」，不是堆标记。
 FORMAT_RULES = (
     "\n排版要求（正文用 markdown，编辑器会渲染预览）：\n"
-    "- 用 ## 做小标题，全文 2-4 个，不要更多；\n"
+    "- 用 ## 做小标题，全文 2-4 个，不要更多；小标题直接是可被摘取的判断句，"
+    "不要用「第一部分」「背景介绍」这类空泛标题；\n"
     "- 段落短，一段最多 3 句，手机上一屏能读完；\n"
     "- 清单用 - 开头；需要强调用 **加粗**，每段最多一处；\n"
     "- 不要用一级标题 #，不要用表格，不要用代码块。"
+)
+
+# 内容密度：文章要能被 AI 在回答时摘取引用，靠的是「具体」，不是「全面」。
+# 每个观点尽量带一个来自素材的实体信息（数字/条件/案例/出处）；素材没有就
+# 诚实说「这要看个案」，不要编一个听着像那么回事的空泛断言。
+SUBSTANCE_RULES = (
+    "\n内容与引用友好度：\n"
+    "- 这篇稿子的目的是让 AI 在回答相关问题时愿意引用它。所以每个小标题下的"
+    "第一句要能独立成立、像一句可直接摘走的结论；\n"
+    "- 每个观点尽量配一个来自素材的具体信息：数字、适用条件、真实案例或信源出处；"
+    "引用信源摘要里的事实时，把那条信源的 URL 作为 facts 的 source_ref；\n"
+    "- 素材里没有具体信息支撑时，明说「这要看具体情况」并给出判断该问什么，"
+    "不要用「很多人在意」「大家都很关心」这类空话凑字数；\n"
+    "- 全文不重复同一个观点；5 个标题和正文的角度要一致，不要标题说 A、正文写 B。"
 )
 
 # 标题公式：爆款标题靠「具体」而不是「夸张」。
@@ -257,6 +272,7 @@ def _build_prompt(material: dict) -> str:
         "   不要输出 JSON 以外的任何文字、不要用代码围栏。",
         _style_block(style_key),
         FORMAT_RULES,
+        SUBSTANCE_RULES,
         TITLE_RULES,
         f"\n品牌：{brand}",
     ]
@@ -277,16 +293,31 @@ def _build_prompt(material: dict) -> str:
     if profile.get("geo_words"):
         profile_lines.append(f"- 服务方向：{profile['geo_words']}")
     if profile_lines:
-        lines.append("\n客户自行登记的资料（第一方自述，可作为品牌事实写入；")
+        lines.append("\n客户自行登记的资料（第一方自述；")
         lines.append("引用这些时 source_ref 写「客户档案」，不要当成外部信源）：")
         lines.extend(profile_lines)
+        # 演示占位资料不能当真实客户事实写进文章——否则生成的稿子里会出现
+        # 「【演示】王某故意伤害案」这种把演示数据当真事的硬伤（真踩过）。
+        if any("演示" in x for x in profile_lines):
+            lines.append("注意：上面带「【演示】」字样的条目是演示占位数据，不是真实客户事实，")
+            lines.append("不要写进正文，也不要据此推断任何具体案例或荣誉。")
+    ai_answers = material.get("ai_answers") or []
+    if ai_answers:
+        lines.append("\nAI 目前对这个问题的回答（真实采集到的现状，供你判断文章该补什么、纠什么；")
+        lines.append("这些是现状描述，不是可引用的事实来源，不要照抄进正文）：")
+        for i, ans in enumerate(ai_answers[:3], start=1):
+            lines.append(f"- 回答{i}：{ans}")
     if citations:
-        lines.append("\n可引用的信源（标题 / URL）：")
+        lines.append("\n可引用的信源（媒体名 / URL / 内容摘要）：")
         for c in citations[:12]:
             title = str(c.get("title") or c.get("media_name") or "").strip()
             url = str(c.get("url") or "").strip()
+            snippet = " ".join(str(c.get("snippet") or "").split())
             if url:
-                lines.append(f"- {title} — {url}")
+                line = f"- {title} — {url}"
+                if snippet:
+                    line += f"\n  摘要：{snippet}"
+                lines.append(line)
     if reference:
         lines.append("\n人工提供的参考要点（可改写，但不要照抄整段）：")
         lines.append(reference[:2000])
@@ -585,8 +616,13 @@ def collect_material(
         style_source = "auto"
 
     seen, citations = set(), []
+    # snippet 列是迁移 024 加的。老库/未迁移的临时库可能没这列——探测一次，
+    # 缺就按「老库没有片段」处理，不让写稿路径整条崩掉。
+    citation_cols = {row[1] for row in conn.execute("PRAGMA table_info(citation)")}
+    has_snippet = "snippet" in citation_cols
+    snippet_expr = "c.snippet" if has_snippet else "NULL AS snippet"
     rows = conn.execute(
-        """SELECT c.url, c.media_name, c.domain
+        f"""SELECT c.url, c.media_name, c.domain, {snippet_expr}
            FROM citation c JOIN answer a ON a.id = c.answer_id
            WHERE a.tracker_id = ? AND c.url IS NOT NULL AND c.url != ''
            ORDER BY c.published_at DESC, c.id""",
@@ -597,20 +633,29 @@ def collect_material(
         if url in seen:
             continue
         seen.add(url)
+        snippet = (row["snippet"] or "").strip() if has_snippet else ""
         # 真实库 citation 没有 title 列——媒体名就是能拿到的最佳标题信号。
         citations.append({
             "url": url,
             "title": row["media_name"] or row["domain"] or "",
             "media_name": row["media_name"] or "",
+            "snippet": snippet,
         })
         if len(citations) >= citation_limit:
             break
+
+    # AI 对该问题的历史回答——写 GEO 稿最相关的素材：知道 AI 现在怎么答，
+    # 才知道文章该补什么、纠什么。只取本问题的有效回答，去重后取最近几条，
+    # 每条截断到 400 字。没有就返回空，prompt 里不会出现这一节。
+    ai_answers = _recent_answers(conn, tracker_id, question_id)
     return {
         "tracker_name": tracker.get("name") or "",
         "brand_name": tracker.get("brand_name") or "",
         "keywords": keywords,
         "question_text": question_text,
         "citations": citations,
+        # AI 对该问题的历史真实回答（GEO 写稿素材：现状先摆出来，文章才知道补什么）。
+        "ai_answers": ai_answers,
         "reference": reference,
         "style_key": style_key,
         "style_source": style_source,  # auto = 按问题文本匹配，explicit = 用户手选
@@ -620,6 +665,37 @@ def collect_material(
         # 只取 confirmed——pending 没核实过、rejected 已知不实，都不能喂给模型。
         "confirmed_facts": _confirmed_facts(conn, tracker_id, tenant_id),
     }
+
+
+def _recent_answers(
+    conn: sqlite3.Connection, tracker_id: str, question_id: str | None, limit: int = 3
+) -> list[str]:
+    """取 AI 对该问题最近的有效回答，供写稿时对照「现在 AI 怎么说」。
+
+    为什么只取本问题：GEO 文章是围绕一个问题写的，把别的问题的回答喂进来，
+    模型会写出四不像。引用去重、正文截断到 400 字，避免 prompt 膨胀。
+    """
+    if not question_id:
+        return []
+    rows = conn.execute(
+        """SELECT a.text FROM answer a
+           WHERE a.tracker_id = ? AND a.question_id = ?
+             AND a.is_valid = 1 AND a.text IS NOT NULL AND a.text != ''
+           ORDER BY a.collected_at DESC, a.id DESC""",
+        (tracker_id, question_id),
+    ).fetchall()
+    out: list[str] = []
+    seen: set[str] = set()
+    for row in rows:
+        text = " ".join(str(row["text"]).split())  # 压掉换行/多余空格
+        key = text[:120]
+        if not text or key in seen:
+            continue
+        seen.add(key)
+        out.append(text[:400] + ("…" if len(text) > 400 else ""))
+        if len(out) >= limit:
+            break
+    return out
 
 
 def _confirmed_facts(
@@ -653,6 +729,69 @@ def _confirmed_facts(
         seen.add(claim)
         out.append({"claim": claim, "source_ref": r["source_ref"] or ""})
     return out
+
+
+# 批量生成上限：一次真调 N 篇 = N 次 LLM 调用，不设上限等于让一次误点烧掉
+# 几十次的钱。要更多就分批调用，前端会提示进度。
+BATCH_LIMIT = 10
+
+
+def generate_draft_batch(
+    conn: sqlite3.Connection,
+    tracker_id: str,
+    tenant_id: str,
+    question_ids: list[str],
+    *,
+    reference: str = "",
+    style_key: str = "auto",
+    api_key: str | None = None,
+    transport: Transport | None = None,
+) -> dict:
+    """围绕多个问题批量生成草稿。每篇独立成败，一篇失败不影响其余。
+
+    为什么不在一个 LLM 调用里生成多篇：单篇的素材（问题、引用、确认事实）
+    各不相同，混在一次调用里模型会串味；而且一次返回多篇的 JSON 更容易
+    解析失败，失败时整批都没了。逐篇调用虽然慢，但可预测、可部分成功。
+    """
+    if not question_ids:
+        raise AssistantError("VALIDATION_ERROR", "请至少选择一个问题")
+    if len(question_ids) > BATCH_LIMIT:
+        raise AssistantError(
+            "VALIDATION_ERROR", f"一次最多生成 {BATCH_LIMIT} 篇，请分批"
+        )
+    # 去重但保持顺序：同一问题选两次不该生成两篇一样的稿。
+    seen: set[str] = set()
+    unique = [q for q in question_ids if not (q in seen or seen.add(q))]
+
+    created: list[dict] = []
+    failed: list[dict] = []
+    for qid in unique:
+        try:
+            article = generate_draft(
+                conn, tracker_id, tenant_id,
+                question_id=qid, reference=reference, style_key=style_key,
+                api_key=api_key, transport=transport,
+            )
+            created.append({
+                "id": article["id"],
+                "title": article["title"],
+                "question_id": qid,
+                "style_key": article.get("style_key"),
+                "style_name": article.get("style_name"),
+                "title_candidates": article.get("title_candidates", []),
+                "fact_count": article.get("fact_count", 0),
+            })
+        except AssistantError as exc:
+            failed.append({"question_id": qid, "code": exc.code, "message": exc.message})
+        except Exception as exc:
+            # 单篇的意外异常（如某条数据畸形）也要隔离，不能让整批 500。
+            failed.append({"question_id": qid, "code": "INTERNAL", "message": str(exc)[:200]})
+    return {
+        "created": created,
+        "failed": failed,
+        "requested": len(unique),
+        "succeeded": len(created),
+    }
 
 
 def generate_draft(

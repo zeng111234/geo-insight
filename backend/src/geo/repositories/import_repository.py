@@ -342,22 +342,32 @@ def insert_mention(conn: sqlite3.Connection, answer_id: str, brand_id: str, ment
 
 
 def insert_citation(conn: sqlite3.Connection, answer_id: str, citation: dict) -> None:
-    conn.execute(
-        """INSERT INTO citation(id, answer_id, url, url_hash, domain, media_name, media_type,
-                                owner_type, position, cite_type, published_at, published_at_unknown)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (
-            new_id(),
-            answer_id,
-            citation["url"],
-            citation["url_hash"],
-            citation["domain"],
-            citation.get("media_name"),
-            citation["media_type"],
-            citation["owner_type"],
-            citation["position"],
-            citation["cite_type"],
-            citation.get("published_at"),
-            0 if citation.get("published_at") else 1,
-        ),
-    )
+    # snippet 是可选列（迁移 024 加的）：老调用方/导入通道不传就写 NULL，
+    # 不要求所有调用点一起改。待迁移的库可能还没这列——用列探测兜底。
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(citation)")}
+    has_snippet = "snippet" in cols
+    if has_snippet:
+        sql = """INSERT INTO citation(id, answer_id, url, url_hash, domain, media_name, media_type,
+                                      owner_type, position, cite_type, published_at, published_at_unknown, snippet)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+    else:
+        sql = """INSERT INTO citation(id, answer_id, url, url_hash, domain, media_name, media_type,
+                                      owner_type, position, cite_type, published_at, published_at_unknown)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+    params = [
+        new_id(),
+        answer_id,
+        citation["url"],
+        citation["url_hash"],
+        citation["domain"],
+        citation.get("media_name"),
+        citation["media_type"],
+        citation["owner_type"],
+        citation["position"],
+        citation["cite_type"],
+        citation.get("published_at"),
+        0 if citation.get("published_at") else 1,
+    ]
+    if has_snippet:
+        params.append(citation.get("snippet"))
+    conn.execute(sql, params)

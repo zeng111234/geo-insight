@@ -177,6 +177,7 @@ def run_once(
                     "position": draft.position,
                     "cite_type": draft.cite_type,
                     "published_at": draft.published_at,
+                    "snippet": draft.snippet,
                 },
             )
 

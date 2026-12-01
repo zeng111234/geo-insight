@@ -60,6 +60,8 @@ class CitationDraft:
     media_type: str = MediaType.OTHER.value
     cite_type: str = CiteType.REFERENCE.value
     position: int = 0
+    # 信源正文摘要，写稿时喂给模型当素材。老数据/平台不给就留 None。
+    snippet: str | None = None
 
 
 def normalize_url(url: str) -> str:
@@ -185,6 +187,9 @@ def build_drafts(
         site_name = item.get("site_name") or side.get("site_name")
         published = item.get("published_at") or side.get("page_age") or None
         media_type = classify_media(url, site_name)
+        # snippet 截断到 600 字：少数平台的摘要能到几千字，全存进来会撑爆写作 prompt。
+        raw_snippet = item.get("snippet") or side.get("snippet")
+        snippet = _clip(str(raw_snippet).strip(), 600) if raw_snippet else None
 
         drafts.append(
             CitationDraft(
@@ -195,10 +200,18 @@ def build_drafts(
                 media_type=media_type,
                 cite_type=infer_cite_type(media_type, platform_default),
                 position=len(drafts) + 1,
+                snippet=snippet,
             )
         )
 
     return drafts
+
+
+def _clip(text: str, limit: int) -> str:
+    """按字数截断，超出的用省略号收尾，不切在半个词中间也不影响语义的地方尽量处理。"""
+    if len(text) <= limit:
+        return text
+    return text[:limit].rstrip() + "…"
 
 
 def _iso_or_none(value) -> str | None:

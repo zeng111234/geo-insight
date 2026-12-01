@@ -165,6 +165,32 @@ class DeepSeekRealShapeTests(unittest.TestCase):
         self.assertEqual(result.token_out, 1297)
         self.assertTrue(result.raw_uri.startswith("collect://raw/"))
 
+    def test_snippet_flows_from_search_result_to_citation(self):
+        """真实形态里搜索结果带 snippet，解析后必须挂到 citation 上。
+
+        这是写作素材的来源：只有 URL+标题写出来的稿子必然空泛。
+        """
+        parsed = _parse_message(REAL_SHAPE_BODY)
+        law = next(c for c in parsed["citations"] if c["url"].endswith("/a"))
+        self.assertEqual(law["snippet"], "snippet")
+
+    def test_snippet_reaches_citation_draft(self):
+        """snippet 从解析结果贯通到 build_drafts 的 draft（写库前一环）。"""
+        from geo.collectors.citations import build_drafts
+        parsed = _parse_message(REAL_SHAPE_BODY)
+        drafts = build_drafts(parsed["citations"], platform_default="inline")
+        self.assertEqual(len(drafts), 2)
+        self.assertTrue(all(d.snippet == "snippet" for d in drafts))
+
+    def test_long_snippet_truncated(self):
+        """超长 snippet 截断到 600 字，防止撑爆写作 prompt。"""
+        from geo.collectors.citations import build_drafts
+        long = "长" * 800
+        items = [{"url": "https://law.example.com/x", "snippet": long}]
+        drafts = build_drafts(items, platform_default="inline")
+        self.assertLessEqual(len(drafts[0].snippet), 601)
+        self.assertTrue(drafts[0].snippet.endswith("…"))
+
 
 if __name__ == "__main__":
     unittest.main()

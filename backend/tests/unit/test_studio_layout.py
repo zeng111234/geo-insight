@@ -140,6 +140,22 @@ class StudioLayoutTest(unittest.TestCase):
         self.assertIn('data-title="', HTML)
         self.assertIn("state.titleCandidates", HTML)
 
+    def test_title_pick_auto_saves(self):
+        """点标题候选要立即保存——只改输入框的话，切走文章再回来标题就丢了。"""
+        self.assertIn("async function saveCurrentDraft", HTML)
+        # 候选点击处理器里要真的调用保存，不能只改 input.value
+        self.assertIn("saveCurrentDraft(true)", HTML)
+        self.assertIn('$("titleCandidates").addEventListener', HTML)
+
+    def test_batch_generate_ui(self):
+        """批量生成：多选问题 + 一次提交 + 如实回报部分失败。"""
+        self.assertIn('id="batchToggle"', HTML)
+        self.assertIn('id="batchQuestions"', HTML)
+        self.assertIn('id="batchGenerate"', HTML)
+        self.assertIn("/articles/generate-batch", HTML)
+        self.assertIn("input:checked", HTML, "批量要读勾选的问题")
+        self.assertIn("result.succeeded", HTML, "要如实回报成功/失败数")
+
     def test_articles_grouped_by_client(self):
         """文章按客户公司分区块，不再一股脑堆在一个列表里。
 
@@ -185,10 +201,10 @@ class StudioLayoutTest(unittest.TestCase):
         self.assertIn("state.expandedClients.add(c.tracker_id)", HTML)
 
     def test_new_article_refreshes_grouped_list(self):
-        """新建/AI 生成后必须重拉分组数据，否则新稿不出现在客户块里。"""
+        """新建/AI 生成/批量生成后必须重拉分组数据，否则新稿不出现在客户块里。"""
         self.assertIn("async function reloadGrouped", HTML)
-        self.assertEqual(HTML.count("await reloadGrouped()"), 2,
-                         "新建与 AI 生成两条路径都要刷新分组")
+        self.assertGreaterEqual(HTML.count("await reloadGrouped()"), 3,
+                                "新建、AI 生成、批量生成三条路径都要刷新分组")
 
     def test_stage_soft_gate_confirm_flow(self):
         """六阶段是软门槛：不满足时提醒，用户确认后照常推进。

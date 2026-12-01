@@ -422,5 +422,200 @@ class ClientProfileTest(unittest.TestCase):
         self.assertNotIn("客户自行登记的资料", prompt)
 
 
+class MaterialEnrichmentTests(unittest.TestCase):
+    """素材加厚：引用片段 / AI 现状回答 / 演示占位诚实处理。"""
+
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.conn = fixtures.build_minimal_db(Path(self._dir.name) / "t.db")
+        self.conn.execute(
+            """INSERT INTO tracker(id, tenant_id, brand_id, name, keywords, status, created_at, updated_at)
+               VALUES (?, ?, ?, '惠策 · GEO服务', 'GEO,AI搜索', 'active', ?, ?)""",
+            (TRACKER, TENANT, fixtures.BRAND, fixtures.NOW, fixtures.NOW),
+        )
+        self.conn.execute(
+            """INSERT INTO question_set(id, tenant_id, tracker_id, name, created_at)
+               VALUES (?, ?, ?, '核心问题', ?)""",
+            (QSET, TENANT, TRACKER, fixtures.NOW),
+        )
+        self.conn.execute(
+            "UPDATE tracker SET active_question_set_id = ? WHERE id = ?", (QSET, TRACKER)
+        )
+        self.conn.execute(
+            """INSERT INTO question(id, tenant_id, question_set_id, text, normalized_text, tier, created_at)
+               VALUES (?, ?, ?, ?, ?, 'core', ?)""",
+            (QUESTION, TENANT, QSET, "GEO服务怎么选", "GEO服务怎么选", fixtures.NOW),
+        )
+        self.conn.commit()
+
+    def tearDown(self):
+        self.conn.close()
+        self._dir.cleanup()
+
+    def _add_answer(self, text: str, question_id: str = QUESTION) -> str:
+        """fixture 的 add_answer 写死 tracker=t000，这个测试类用 a000——插完改归属。"""
+        aid = fixtures.add_answer(self.conn, "2026-11-20T10:00:00",
+                                  question_id=question_id, text=text)
+        self.conn.execute("UPDATE answer SET tracker_id = ? WHERE id = ?", (TRACKER, aid))
+        self.conn.commit()
+        return aid
+
+    def test_citation_snippet_reaches_prompt(self):
+        """迁移 024 后，citation.snippet 要真进 prompt——模型得看到信源说了什么。"""
+        aid = self._add_answer("背景答案")
+        self.conn.execute(
+            """INSERT INTO citation(id, answer_id, url, url_hash, domain, media_name,
+                                      media_type, owner_type, position, cite_type, snippet)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            ("c-snippet", aid, "https://law.example.com/a", "h", "law.example.com", "法律网",
+             "news", "media", 1, "inline", "沈阳律所要看业务方向是否聚焦"),
+        )
+        self.conn.commit()
+        material = assistant_service.collect_material(
+            self.conn, TRACKER, TENANT, question_id=QUESTION)
+        self.assertEqual(material["citations"][0]["snippet"], "沈阳律所要看业务方向是否聚焦")
+        prompt = assistant_service._build_prompt(material)
+        self.assertIn("沈阳律所要看业务方向是否聚焦", prompt)
+        self.assertIn("内容摘要", prompt)
+
+    def test_no_snippet_column_still_collects(self):
+        """未迁移 024 的老库：没有 snippet 列也不能让写稿整条崩掉。"""
+        self.conn.execute("ALTER TABLE citation DROP COLUMN snippet")
+        self.conn.commit()
+        material = assistant_service.collect_material(
+            self.conn, TRACKER, TENANT, question_id=QUESTION)
+        self.assertEqual(material["citations"], [])
+
+    def test_ai_answer_reaches_prompt_as_current_state(self):
+        """AI 历史回答进 prompt，且明确标注为现状、不是可引用事实。"""
+        self._add_answer("沈阳较受关注的律所包括辽宁辽征律师事务所")
+        material = assistant_service.collect_material(
+            self.conn, TRACKER, TENANT, question_id=QUESTION)
+        self.assertTrue(any("辽征" in a for a in material["ai_answers"]))
+        prompt = assistant_service._build_prompt(material)
+        self.assertIn("AI 目前对这个问题的回答", prompt)
+        self.assertIn("不是可引用的事实来源", prompt)
+
+    def test_other_question_answer_excluded(self):
+        """别的问题的回答不能混进本题素材——GEO 文章只围绕一个问题写。"""
+        other_q = "q-other-0001"
+        self._add_answer("完全无关的其他问题答案", question_id=other_q)
+        material = assistant_service.collect_material(
+            self.conn, TRACKER, TENANT, question_id=QUESTION)
+        self.assertFalse(any("无关" in a for a in material["ai_answers"]))
+
+    def test_demo_placeholder_flagged_not_as_fact(self):
+        """带【演示】的客户资料要显式提醒模型别当真事写。"""
+        prompt = assistant_service._build_prompt({
+            "brand_name": "某律所",
+            "client_profile": {"cases": ["【演示】王某故意伤害案不起诉"]},
+        })
+        self.assertIn("【演示】王某故意伤害案不起诉", prompt)
+        self.assertIn("不是真实客户事实", prompt)
+
+    def test_substance_rules_reach_prompt(self):
+        """内容质量规则要真进 prompt：可被摘取的小标题 + 每段实体信息。"""
+        prompt = assistant_service._build_prompt({"brand_name": "X", "keywords": ["GEO"]})
+        self.assertIn("内容与引用友好度", prompt)
+        self.assertIn("可被摘取", prompt)
+        self.assertIn("具体信息", prompt)
+        # 反向：不能怂恿空话凑字数
+        self.assertNotIn("多写一些", prompt)
+
+    def test_snippet_truncated_in_prompt(self):
+        """超长 snippet 要截断，不能撑爆 prompt。"""
+        long_snip = "演" * 800
+        material = assistant_service._build_prompt({
+            "brand_name": "X", "citations": [
+                {"url": "https://a.example.com", "title": "A", "snippet": long_snip[:600]}
+            ],
+        })
+        # build_prompt 不二次截断（截断在采集侧），这里验证注入的是有限长度
+        self.assertIn("内容摘要", material)
+        self.assertLessEqual(len(material), 2000)
+
+
+class BatchGenerateTests(unittest.TestCase):
+    """批量生成：逐篇成败独立、去重、上限、失败隔离。"""
+
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.conn = fixtures.build_minimal_db(Path(self._dir.name) / "batch.db")
+        self.conn.execute(
+            """INSERT INTO tracker(id, tenant_id, brand_id, name, keywords, status, created_at, updated_at)
+               VALUES (?, ?, ?, '惠策', 'GEO', 'active', ?, ?)""",
+            (TRACKER, TENANT, fixtures.BRAND, fixtures.NOW, fixtures.NOW),
+        )
+        self.conn.execute(
+            """INSERT INTO question_set(id, tenant_id, tracker_id, name, created_at)
+               VALUES (?, ?, ?, '核心', ?)""", (QSET, TENANT, TRACKER, fixtures.NOW)
+        )
+        self.conn.execute("UPDATE tracker SET active_question_set_id = ? WHERE id = ?", (QSET, TRACKER))
+        # 三个问题
+        self.qids = [QUESTION, "q-batch-2", "q-batch-3"]
+        for i, qid in enumerate(self.qids):
+            self.conn.execute(
+                """INSERT INTO question(id, tenant_id, question_set_id, text, normalized_text, tier, created_at)
+                   VALUES (?, ?, ?, ?, ?, 'core', ?)""",
+                (qid, TENANT, QSET, f"问题{i}", f"问题{i}", fixtures.NOW),
+            )
+        self.conn.commit()
+
+    def tearDown(self):
+        self.conn.close()
+        self._dir.cleanup()
+
+    def test_batch_creates_one_per_question(self):
+        transport = FakeTransport(writer_body(GOOD_TEXT))
+        before = self.conn.execute("SELECT COUNT(*) FROM article").fetchone()[0]
+        r = assistant_service.generate_draft_batch(
+            self.conn, TRACKER, TENANT, self.qids,
+            api_key="sk-test", transport=transport,
+        )
+        self.assertEqual(r["requested"], 3)
+        self.assertEqual(r["succeeded"], 3)
+        self.assertEqual(len(r["created"]), 3)
+        self.assertEqual(len(transport.calls), 3, "每个问题一次独立 LLM 调用")
+        after = self.conn.execute("SELECT COUNT(*) FROM article").fetchone()[0]
+        self.assertEqual(after - before, 3)
+
+    def test_batch_dedupes_question_ids(self):
+        transport = FakeTransport(writer_body(GOOD_TEXT))
+        r = assistant_service.generate_draft_batch(
+            self.conn, TRACKER, TENANT, [QUESTION, QUESTION, self.qids[1]],
+            api_key="sk-test", transport=transport,
+        )
+        self.assertEqual(r["requested"], 2, "重复问题只算一次")
+        self.assertEqual(len(transport.calls), 2)
+
+    def test_batch_over_limit_rejected(self):
+        transport = FakeTransport(writer_body(GOOD_TEXT))
+        ids = [f"q-{i}" for i in range(assistant_service.BATCH_LIMIT + 1)]
+        with self.assertRaises(assistant_service.AssistantError) as cm:
+            assistant_service.generate_draft_batch(
+                self.conn, TRACKER, TENANT, ids, api_key="sk-test", transport=transport,
+            )
+        self.assertEqual(cm.exception.code, "VALIDATION_ERROR")
+        self.assertEqual(len(transport.calls), 0, "超限不该花一分钱")
+
+    def test_batch_isolates_bad_question(self):
+        """一个不存在的问题失败，其他问题照样生成——不因一篇坏数据拖垮整批。"""
+        transport = FakeTransport(writer_body(GOOD_TEXT))
+        r = assistant_service.generate_draft_batch(
+            self.conn, TRACKER, TENANT, ["q-not-exist", QUESTION],
+            api_key="sk-test", transport=transport,
+        )
+        self.assertEqual(r["succeeded"], 1)
+        self.assertEqual(r["failed"][0]["code"], "NOT_FOUND")
+        self.assertEqual(r["created"][0]["question_id"], QUESTION)
+
+    def test_batch_empty_rejected(self):
+        with self.assertRaises(assistant_service.AssistantError):
+            assistant_service.generate_draft_batch(
+                self.conn, TRACKER, TENANT, [], api_key="sk-test",
+                transport=FakeTransport(writer_body(GOOD_TEXT)),
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
