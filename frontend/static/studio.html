@@ -468,10 +468,14 @@ if (location.protocol === "file:") {
         <span class="empty">加载中…</span>
       </div>
       <div class="industry-bar">
+        <select id="articleScope" class="article-sort" aria-label="文章范围">
+          <option value="current">当前客户</option>
+          <option value="all">全部客户</option>
+        </select>
         <select id="industryFilter" class="article-sort" aria-label="按行业筛选">
           <option value="">全部行业</option>
         </select>
-        <span class="muted" id="industryHint">按客户公司分组，空客户也会列出</span>
+        <span class="muted" id="industryHint">默认只看当前成稿客户的文章；切「全部客户」可一屏对比</span>
       </div>
 
       <div class="stage-bar" id="stageBar"><div class="stage-act"><span class="hint">阶段加载中…</span></div></div>
@@ -583,6 +587,7 @@ const state = { articles: [], articleId: null, article: null, channels: [], impa
   articleQuery: "", articlePage: 1, articleStatus: "", articleSort: "new",
   titleCandidates: [],
   clients: [],              // 按客户分组的全部文章（/v1/articles/grouped）
+  articleScope: "current",  // 默认只看当前成稿客户；运营可切「全部客户」做全局对比
   industryFilter: "",       // 行业筛选
   expandedClients: new Set(), // 哪些客户块展开着
   questions: [],            // 本对象的问题列表（单选下拉 + 批量多选共用）
@@ -693,8 +698,11 @@ function clientBlock(c) {
 function renderGroupedArticles() {
   const bar = $("articleBar");
   const q = state.articleQuery.trim().toLowerCase();
-  // 行业筛选 + 搜索叠加。搜索命中客户名时整块保留（不然找不到那个客户）。
+  // 范围：默认只显示当前成稿客户——切换客户后不该还看到别的客户的草稿。
+  // 运营要一屏对比全部客户时切「全部客户」，这是之前专门做的能力，保留。
+  const onlyCurrent = state.articleScope !== "all";
   let clients = state.clients.filter((c) => {
+    if (onlyCurrent && c.tracker_id !== TRACKER) return false;
     if (state.industryFilter && (c.industry || "未分类") !== state.industryFilter) return false;
     if (!q) return true;
     if ((c.name || "").toLowerCase().includes(q)) return true;
@@ -708,7 +716,8 @@ function renderGroupedArticles() {
   const withArticles = clients.filter((c) => c.article_count > 0).length;
   const emptyCount = clients.length - withArticles;
 
-  const summary = '<span class="pill">' + clients.length + " 个客户</span>" +
+  const scopeText = onlyCurrent ? "当前客户" : "全部客户";
+  const summary = '<span class="pill">' + scopeText + " · " + clients.length + " 个客户</span>" +
     '<span class="muted">' + totalArticles + " 篇文章" +
     (emptyCount ? " · " + emptyCount + " 个客户暂无稿件" : "") + "</span>";
 
@@ -2076,6 +2085,12 @@ $("previewToggle").addEventListener("change", togglePreview);
 // 行业筛选：选项在 renderIndustryFilter 里按真实数据重建，这里只绑一次事件。
 $("industryFilter").addEventListener("change", function () {
   state.industryFilter = this.value;
+  renderGroupedArticles();
+});
+
+// 文章范围：当前客户 / 全部客户。默认当前，切客户后列表自动跟随。
+$("articleScope").addEventListener("change", function () {
+  state.articleScope = this.value;
   renderGroupedArticles();
 });
 

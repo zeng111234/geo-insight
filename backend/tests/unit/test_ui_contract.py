@@ -1104,6 +1104,18 @@ class StudioClientSwitchContractTest(unittest.TestCase):
         demo_fn = demo_fn[:demo_fn.index("\n}\n") + 3]
         self.assertIn("cfg.service && cfg.service.package", demo_fn, "演示标记没从对象资料读，写死了 ID")
 
+    def test_article_list_scoped_to_current_client_by_default(self):
+        # 切换客户后列表不该还堆着别的客户的草稿——默认只显示当前客户，
+        # 同时保留「全部客户」开关给运营做全局对比（之前专门做的能力）。
+        self.assertIn('id="articleScope"', self.html, "缺文章范围开关")
+        self.assertIn('articleScope: "current"', self.html, "默认不是当前客户")
+        render = self.html[self.html.index("function renderGroupedArticles"):]
+        render = render[:render.index("\n}\n") + 3]
+        self.assertIn("onlyCurrent", render, "渲染没按范围过滤")
+        self.assertIn("c.tracker_id !== TRACKER", render, "没按当前客户过滤")
+        self.assertIn('"当前客户" : "全部客户"', render, "范围文案没区分当前/全部")
+        self.assertIn('state.articleScope = this.value', self.html, "范围开关没接线")
+
     def test_no_cross_client_article_fallback(self):
         # 切到没稿的客户时，load() 不能回退加载全局第一篇（别的客户的稿），
         # 否则编辑器显示 A 客户文章、用户却在给 B 客户写——保存即串对象。

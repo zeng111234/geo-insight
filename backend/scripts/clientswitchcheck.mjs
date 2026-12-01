@@ -83,6 +83,32 @@ try {
   check(/还没有稿件/.test(editor.req), "空态提示可见", editor.req.slice(0,40));
   check(!editor.urlHasArticle, "URL 不带别的客户的 article id");
 
+  // 6) 文章列表默认只显示当前客户——切到无稿客户不该还堆着律所的草稿
+  const scoped = await ev(`(function(){return {
+    scope: document.getElementById('articleScope').value,
+    summary: document.getElementById('articleBar').innerText.slice(0,120),
+    blocks: Array.from(document.querySelectorAll('#articleBar .client-block')).map(function(b){return b.dataset.client}),
+    chips: document.querySelectorAll('#articleBar .chip').length
+  }})()`);
+  check(scoped.scope === 'current', "文章范围默认当前客户", scoped.scope);
+  check(scoped.blocks.length === 1 && scoped.blocks[0] === targetId,
+        "列表只显示当前客户的文章块", JSON.stringify(scoped.blocks).slice(0,80));
+  check(scoped.chips === 0, "无稿客户不显示任何草稿", String(scoped.chips));
+  check(/当前客户/.test(scoped.summary), "摘要标注了范围", scoped.summary.slice(0,50));
+
+  // 7) 切「全部客户」能恢复全局视图（运营一屏对比能力不能丢）
+  await ev(`(function(){var s=document.getElementById('articleScope');
+    s.value='all'; s.dispatchEvent(new Event('change')); return true})()`);
+  await sleep(800);
+  const allScope = await ev(`(function(){return {
+    blocks: document.querySelectorAll('#articleBar .client-block').length,
+    chips: document.querySelectorAll('#articleBar .chip').length,
+    summary: document.getElementById('articleBar').innerText.slice(0,60)
+  }})()`);
+  check(allScope.blocks >= 5 && /21 篇文章/.test(allScope.summary), "全部客户视图仍可一屏对比",
+        JSON.stringify({blocks:allScope.blocks, summary:allScope.summary.slice(0,40)}));
+  check(/全部客户/.test(allScope.summary), "全部视图摘要正确", allScope.summary.slice(0,40));
+
   // 4) 生成请求的 URL 用的是当前 TRACKER（用拦截 fetch 验证，不真生成）
   const usesCurrent = await ev(`(function(){
     var captured=null, orig=window.fetch;
