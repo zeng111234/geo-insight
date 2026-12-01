@@ -41,6 +41,49 @@ class KnownIssuesContract(unittest.TestCase):
     def test_duplicate_check_uses_question_id(self):
         self.assertIn("a.question_id === questionId", STUDIO, "查重没有按问题ID匹配")
 
+    def test_article_list_really_returns_question_id(self):
+        """前端按 a.question_id 查重，接口必须真返回这列——否则防护永远不触发。
+
+        2026-12-01 审查：上次只测了前端有这行代码，没测接口字段，防护静默失效，
+        库里同问题堆了 14 篇。这条是「提示语↔实现」交叉断言。
+        """
+        import tempfile
+
+        from geo import db, migrate
+        from geo.repositories import sqlite_repository as repo
+        from geo.services import content_service
+        from geo.settings import settings
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        old_path = settings.database_path
+        object.__setattr__(settings, "database_path", str(Path(tmp.name) / "geo.db"))
+        try:
+            conn = db.connect()
+            try:
+                migrate.apply(conn)
+                conn.execute("INSERT INTO tenant(id,name,slug,created_at) VALUES ('t','x','x','2026-12-01')")
+                conn.execute("INSERT INTO brand(id,tenant_id,name,created_at) VALUES ('b','t','x','2026-12-01')")
+                conn.execute(
+                    """INSERT INTO tracker(id,tenant_id,brand_id,name,created_at,updated_at)
+                       VALUES ('k','t','b','x','2026-12-01','2026-12-01')"""
+                )
+                conn.commit()
+                content_service.create_article(
+                    conn, "k", "t", {"title": "测试标题", "body": "正文", "question_id": None}
+                )
+            finally:
+                conn.close()
+            check = db.connect()
+            try:
+                items = repo.list_articles(check, "k", "t")
+            finally:
+                check.close()
+            self.assertTrue(items, "该对象应有文章")
+            self.assertIn("question_id", items[0], "list_articles 必须返回 question_id，否则前端查重恒为 0")
+        finally:
+            object.__setattr__(settings, "database_path", old_path)
+
     # --- 3. 采样口径 ---
     def test_sampling_formula_visible(self):
         self.assertIn("个模型 × (", ASSETS, "采样数公式没显示")

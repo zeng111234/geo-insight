@@ -503,6 +503,7 @@ def list_articles(conn: sqlite3.Connection, tracker_id: str, tenant_id: str) -> 
     rows = conn.execute(
         """
         SELECT a.id, a.title, a.template_key, a.status, a.version, a.goal, a.updated_at,
+               a.question_id,
                (SELECT COUNT(*) FROM article_fact f WHERE f.article_id = a.id) AS fact_total,
                (SELECT COUNT(*) FROM article_fact f WHERE f.article_id = a.id AND f.verdict = 'pending') AS fact_pending,
                (SELECT COUNT(*) FROM publication p WHERE p.article_id = a.id) AS publication_total

@@ -60,16 +60,21 @@ def run_all(conn, args) -> int:
     设计要点：
     - 不硬编码对象 ID：新加的对象自动纳入，不用改脚本或定时任务；
     - 用 GEO_COLLECT_EXCLUDE 排除演示基线等不该采的对象（systemd 模板里写明原因）；
+    - status != active 的对象跳过——用户点「暂停」就是要停掉定时采集，
+      否则界面说"不再产生新任务"而 systemd 照采，白花钱还误导（2026-12-01 审查）。
+      手动「立即采集」是另一条路径，显式补采 paused 对象仍然允许；
     - 每个对象各自按自己的采样计划补当天缺口，重复跑不重复采（fill_gaps 的缺口语义）；
     - 一个对象失败不影响其它对象，汇总后按"有无失败"决定退出码。
     """
     excluded = {x.strip() for x in (os.getenv("GEO_COLLECT_EXCLUDE") or "").split(",") if x.strip()}
-    trackers = [
-        t for t in repo.list_trackers(conn, settings.default_tenant_id)
-        if t["id"] not in excluded
-    ]
+    all_trackers = repo.list_trackers(conn, settings.default_tenant_id)
+    trackers = [t for t in all_trackers if t["id"] not in excluded]
+    paused = [t for t in trackers if t.get("status") != "active"]
+    trackers = [t for t in trackers if t.get("status") == "active"]
+    for t in paused:
+        print(f"  - {t['name']:<24} 跳过：状态 {t.get('status')}（已暂停，不产生采集任务）")
     if not trackers:
-        print("[x] 没有可采集的对象（都被 GEO_COLLECT_EXCLUDE 排除了？）", file=sys.stderr)
+        print("[x] 没有可采集的对象（都被排除或暂停了？）", file=sys.stderr)
         return 1
 
     total_inserted = total_failed = 0

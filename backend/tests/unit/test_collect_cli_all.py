@@ -51,9 +51,9 @@ class CollectAllTest(unittest.TestCase):
 
     def trackers(self):
         return [
-            {"id": "demo-1", "name": "演示对象"},
-            {"id": "real-1", "name": "真实对象A"},
-            {"id": "new-1", "name": "新接入对象"},
+            {"id": "demo-1", "name": "演示对象", "status": "active"},
+            {"id": "real-1", "name": "真实对象A", "status": "active"},
+            {"id": "new-1", "name": "新接入对象", "status": "active"},
         ]
 
     def run_all(self, exclude, fill_side_effect=None):
@@ -80,6 +80,24 @@ class CollectAllTest(unittest.TestCase):
         """没被排除的对象全纳入——新加对象不用改脚本或定时任务。"""
         _, calls = self.run_all("")
         self.assertEqual(sorted(calls), ["demo-1", "new-1", "real-1"])
+
+    def test_paused_tracker_not_collected(self):
+        """暂停的对象不再产生定时采集任务（2026-12-01 审查）。
+
+        界面提示「采样计划不再产生新任务」必须兑现，否则用户以为省钱了、
+        systemd 仍在为 paused 对象调用 LLM。手动「立即采集」是另一条路径，不受此限。
+        """
+        paused = self.trackers()
+        paused[1]["status"] = "paused"
+        calls = []
+        with mock.patch.dict(os.environ, {"GEO_COLLECT_EXCLUDE": ""}), \
+             mock.patch.object(self.cli.repo, "list_trackers", return_value=paused), \
+             mock.patch.object(self.cli.collect_service, "fill_gaps",
+                               side_effect=lambda conn, *, tracker_id, **kw: calls.append(tracker_id) or gap()):
+            code = self.cli.run_all(mock.MagicMock(), self.args())
+        self.assertEqual(code, 0)
+        self.assertNotIn("real-1", calls, "paused 对象不该被定时采集")
+        self.assertEqual(sorted(calls), ["demo-1", "new-1"], "其它对象照常采")
 
     def test_one_tracker_error_does_not_stop_others(self):
         """某对象没采样计划抛 ValueError，其它对象仍采，退出码 0。"""
