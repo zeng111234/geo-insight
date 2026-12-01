@@ -93,21 +93,42 @@ def profile_dir(name: str) -> Path:
     return d
 
 
-def chrome_args() -> list[str]:
-    """按平台生成 Chrome 启动参数。Windows/macOS 本机不需要,返回空。
+# 最小反检测注入脚本(2026-11-30 迁移自 video 项目 drission_browser.py:30-53)。
+# 只覆盖最容易被识破的三个自动化特征,不做全套 stealth——本系统是单账号、
+# 低频、用户自己扫码的社媒发布,平台风控远弱于爬取场景,过度伪装反而增加维护成本。
+# 任何一步失败都不阻断页面加载。
+ANTI_DETECTION_INIT_SCRIPT = """
+(() => {
+  try {
+    Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
+    Object.defineProperty(navigator, 'plugins', {get: () => [1, 2, 3, 4, 5]});
+    Object.defineProperty(navigator, 'languages', {get: () => ['zh-CN', 'zh', 'en']});
+  } catch (e) { /* 注入失败不阻断页面 */ }
+})();
+"""
 
+# 命中这些文案说明平台已触发风控/验证码。只检测、只暂停,绝不自动破解或与验证码交互。
+RISK_MARKERS = (
+    "发布频繁", "操作频繁", "访问频繁", "行为异常", "频率过快",
+    "安全验证", "短信验证码", "拖动滑块", "请完成验证", "人机验证",
+)
+
+
+def chrome_args() -> list[str]:
+    """Chrome 启动参数:反自动化特征(全平台)+ Linux 容器必需参数。
+
+    反检测和 video 项目、GitHub 主流做法一致:
+    - --disable-blink-features=AutomationControlled:避免 navigator.webdriver 被识别
+    - --disable-infobars:去掉"Chrome 正受到自动测试软件控制"提示条
     Linux(尤其 Docker/root)下两个参数是硬性的:
-    - --no-sandbox:root 用户跑 Chrome,不带这个直接"Running as root without
-      --no-sandbox is not supported"启动失败。设 GEO_CHROME_SANDBOX=1 可保留
-      沙箱(非 root 容器里更安全),代价是那些环境可能起不来,由部署者自己权衡。
-    - --disable-dev-shm-usage:Docker 默认 /dev/shm 只有 64MB,Chrome 渲染大页面
-      会直接崩;加了改用 /tmp,几乎无副作用。
+    - --no-sandbox:root 跑 Chrome 不然直接启动失败。GEO_CHROME_SANDBOX=1 可保留沙箱。
+    - --disable-dev-shm-usage:Docker /dev/shm 只有 64MB,大页面会崩,改用 /tmp。
     """
-    if not sys.platform.startswith("linux"):
-        return []
-    args = ["--disable-dev-shm-usage"]
-    if os.getenv("GEO_CHROME_SANDBOX", "0") != "1":
-        args.insert(0, "--no-sandbox")
+    args = ["--disable-blink-features=AutomationControlled", "--disable-infobars"]
+    if sys.platform.startswith("linux"):
+        args.append("--disable-dev-shm-usage")
+        if os.getenv("GEO_CHROME_SANDBOX", "0") != "1":
+            args.insert(0, "--no-sandbox")
     return args
 
 
@@ -117,11 +138,16 @@ def launch(pw: sync_playwright, name: str, headless: bool = False):
     找不到系统 Chrome/Edge 时退回 Playwright 自带的 chromium——它跟项目一起装,
     哪台机器都有。用系统浏览器的理由是登录态和风控表现更接近真人,
     但没有它也不该让功能整个不可用。
+
+    登录态留在持久化 profile 里,系统只读不导出 Cookie(与 video 项目
+    publish_accounts.py 同一原则);每次导航前注入最小反检测脚本,避免冷启动误杀。
     """
     kwargs = {
         "user_data_dir": str(profile_dir(name)),
         "headless": headless,
         "viewport": {"width": 1440, "height": 900},
+        "locale": "zh-CN",
+        "timezone_id": "Asia/Shanghai",
     }
     args = chrome_args()
     if args:
@@ -129,7 +155,35 @@ def launch(pw: sync_playwright, name: str, headless: bool = False):
     chrome = find_chrome()
     if chrome:
         kwargs["executable_path"] = chrome
-    return pw.chromium.launch_persistent_context(**kwargs)
+    ctx = pw.chromium.launch_persistent_context(**kwargs)
+    try:
+        ctx.add_init_script(ANTI_DETECTION_INIT_SCRIPT)
+    except Exception:  # noqa: BLE001  # 注入失败不阻断发布,只是少一层保护
+        pass
+    return ctx
+
+
+def has_risk_marker(text: str) -> str | None:
+    """命中平台风控/验证码文案时返回该标记,供调用方暂停;没有返回 None。
+
+    只检测不交互——绝不点验证码、不自动过滑块,交还用户在可见窗口处理。
+    """
+    for marker in RISK_MARKERS:
+        if marker in text:
+            return marker
+    return None
+
+
+def human_pause(page, lower_ms: int = 800, upper_ms: int = 2500) -> None:
+    """关键动作之间插入随机等待(video 项目实测区间),避免机器速度的连击。
+
+    用 secrets 而不是 random,每次动作取新值——固定间隔本身也是自动化特征。
+    """
+    import secrets
+
+    span = max(0, upper_ms - lower_ms)
+    delay = lower_ms + (secrets.randbelow(span + 1) if span else 0)
+    page.wait_for_timeout(delay)
 
 
 # 往 contenteditable 写富文本:两条路都不依赖编辑器内部 API。

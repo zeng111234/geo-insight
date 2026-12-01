@@ -37,6 +37,8 @@ from geo.console import use_utf8_console
 from geo.publishers._base import (
     credentials,
     find_chrome,
+    has_risk_marker,
+    human_pause,
     launch,
     paste_html,
     switch_to_password_login,
@@ -170,6 +172,16 @@ def publish_draft(draft_path: str, headless: bool = True) -> dict[str, Any]:
             if _is_login_page(page) or page.locator(SELECTORS["works_list"]).count() == 0:
                 return {"status": "not_logged_in", "reason": "登录态失效,先运行 login"}
 
+            # 风控闸门(2026-11-30 迁移自 video 项目):只检测文案、只暂停,
+            # 绝不点击验证码或与滑块交互——命中就交还用户在可见窗口处理。
+            body_text = page.locator("body").inner_text(timeout=8000)
+            marker = has_risk_marker(body_text)
+            if marker:
+                return {
+                    "status": "blocked",
+                    "reason": f"平台提示「{marker}」:已停止发布,请在浏览器里人工处理后再试(本工具不破解验证码)",
+                }
+
             # 从作品页点「发布内容」进编辑器(SPA 路由,直连编辑器 URL 易被弹回)。
             if not _click_first(page, SELECTORS["entry_button"]):
                 return {"status": "rejected", "reason": "发布入口未找到(选择器待校准,--show 核对 SELECTORS)"}
@@ -177,11 +189,24 @@ def publish_draft(draft_path: str, headless: bool = True) -> dict[str, Any]:
             editor = ctx.pages[-1] if len(ctx.pages) > 1 else page
             editor.wait_for_timeout(2000)
 
+            # 拟人节奏:关键动作之间随机等待(video 项目实测 800~2500ms),
+            # 避免机器速度的连击——固定间隔本身也是自动化特征。
+            human_pause(editor)
             if not _fill_first(editor, SELECTORS["title_input"], title):
                 return {"status": "rejected", "reason": "标题输入框未找到(选择器待校准,--show 核对)"}
 
+            human_pause(editor)
             if not paste_html(editor, SELECTORS["editor"], draft.get("content_html", "")):
                 return {"status": "rejected", "reason": "正文写入失败:编辑器选择器待校准,请 --show 核对"}
+
+            # 点最终发布前再查一次风控:填表耗时期间可能弹出验证。
+            human_pause(editor)
+            marker = has_risk_marker(editor.locator("body").inner_text(timeout=8000))
+            if marker:
+                return {
+                    "status": "blocked",
+                    "reason": f"填表期间平台提示「{marker}」:未点击最终发布,请人工处理",
+                }
 
             if not _click_first(editor, SELECTORS["publish_button"]):
                 return {"status": "rejected", "reason": "发布按钮未找到(选择器待校准,--show 核对)"}

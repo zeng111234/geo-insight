@@ -84,12 +84,12 @@ class HeadlessArgTest(unittest.TestCase):
         _, args = self.capture.calls[0]
         self.assertNotIn("--headless", args)
 
-    def test_api_channel_never_gets_headless_flag(self):
-        """百家号 CLI 不认 --headless,追加会直接报错。"""
+    def test_baijiahao_uses_browser_cli_contract(self):
+        """2026-11-30 百家号降级为浏览器渠道,和知乎同款 publish + --headless。"""
         self._publish("baijiahao", headless=True)
         _, args = self.capture.calls[0]
-        self.assertEqual(args[0], "--publish")
-        self.assertNotIn("--headless", args)
+        self.assertEqual(args[0], "publish")
+        self.assertIn("--headless", args, "浏览器渠道服务器模式必须追加无头标志")
 
     def test_headless_flag_absent_when_switch_off(self):
         """默认(本机开发)不追加,保持有头可盯的行为。"""
@@ -99,10 +99,18 @@ class HeadlessArgTest(unittest.TestCase):
 
 
 class ChromeArgsTest(unittest.TestCase):
-    def test_windows_and_macos_get_no_args(self):
-        for platform in ("win32", "darwin"):
+    def test_anti_detection_args_on_all_platforms(self):
+        """反自动化参数必须跨平台生效——风控看的是浏览器特征,不是操作系统。
+
+        2026-11-30 迁移自 video 项目 + GitHub 主流做法。
+        """
+        for platform in ("win32", "darwin", "linux"):
             with mock.patch.object(_base.sys, "platform", platform):
-                self.assertEqual(_base.chrome_args(), [])
+                with mock.patch.dict(_base.os.environ, {"GEO_CHROME_SANDBOX": "1"}):
+                    args = _base.chrome_args()
+            self.assertIn("--disable-blink-features=AutomationControlled", args, platform)
+            self.assertIn("--disable-infobars", args, platform)
+            self.assertNotIn("--no-sandbox", args, "非 Linux 不该带沙箱参数")
 
     def test_linux_gets_both_args_by_default(self):
         with mock.patch.object(_base.sys, "platform", "linux"):
