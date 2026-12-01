@@ -64,7 +64,11 @@ EXCLUDE_PATHS = {
 }
 # 文件名/后缀命中即排除
 EXCLUDE_FILE_SUFFIXES = (".db", ".db-journal", ".db-wal", ".db-shm", ".pyc", ".local.json")
-EXCLUDE_FILE_NAMES = {"team.local.bat", "update.local.json"}
+EXCLUDE_FILE_NAMES = {"team.local.bat", "update.local.json", "session.json"}
+# 文件名前缀：geo.db 的归档/备份快照（geo.db.archive-*、geo.db.backup-*）后缀不是
+# .db，光靠 EXCLUDE_FILE_SUFFIXES 会漏过去，把整库发给同事。session 临时态同理。
+# 与 .gitignore 的 *.db / geo.db.* / session.json / .session-*.tmp 保持同一口径。
+EXCLUDE_FILE_PREFIXES = ("geo.db.", ".session-")
 
 MIN_APP_VERSION = "0.1.0"
 
@@ -77,6 +81,8 @@ def _excluded(rel: str, name: str, is_dir: bool) -> bool:
         if name in EXCLUDE_FILE_NAMES:
             return True
         if name.endswith(EXCLUDE_FILE_SUFFIXES):
+            return True
+        if name.startswith(EXCLUDE_FILE_PREFIXES):
             return True
     parts = Path(rel).parts
     if rel in EXCLUDE_PATHS:

@@ -245,6 +245,10 @@ class ReleasePackageTest(unittest.TestCase):
         (self.root / "start-team.bat").write_text("@echo off\r\n", encoding="utf-8")
         # 数据与本地态（绝不能入包）
         (self.root / "backend" / "geo.db").write_bytes(b"SQLiteFormat 3 fake")
+        # 归档/备份快照后缀不是 .db，登录会话是 .json——三者都曾漏进真实发布包。
+        (self.root / "geo.db.archive-2026-11-12").write_bytes(b"SQLiteFormat 3 fake")
+        (self.root / "geo.db.backup-before-snippet-20261201-103412").write_bytes(b"SQLiteFormat 3 fake")
+        (self.root / "session.json").write_text('{"token":"secret"}', encoding="utf-8")
         (self.root / "backend" / "data").mkdir()
         (self.root / "backend" / "data" / "update.local.json").write_text("{}", encoding="utf-8")
         (self.root / "backend" / "data" / "channels.local.json").write_text("{}", encoding="utf-8")
@@ -283,6 +287,9 @@ class ReleasePackageTest(unittest.TestCase):
         self.assertIn("VERSION", names)
         # 数据、本地态、git、缓存不在
         self.assertNotIn("backend/geo.db", names)
+        self.assertNotIn("geo.db.archive-2026-11-12", names)
+        self.assertNotIn("geo.db.backup-before-snippet-20261201-103412", names)
+        self.assertNotIn("session.json", names, "登录会话等同凭证，绝不能进发布包")
         self.assertNotIn("backend/data/update.local.json", names)
         self.assertNotIn("backend/data/channels.local.json", names)
         self.assertNotIn(".git/config", names)
