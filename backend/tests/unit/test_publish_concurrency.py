@@ -52,7 +52,9 @@ class _SlotHarness:
             self.statuses.setdefault(pub_id, []).append(status)
 
     def patches(self, cli=None):
-        # reset 保证每个用例从干净的闸门状态开始;直接注入指定上限的信号量
+        # 用 mock.patch.object 注入信号量而不是直接赋值：patch.stop() 会恢复原值。
+        # 直接赋值 + tearDown 只设 None 会留下竞态：上一个用例的 worker 若还没退出，
+        # 会把槽位 release 到下一个用例注入的新信号量上 → "release unlocked lock"。
         publish_service.reset_publish_slots()
         publish_service._publish_slots = self.sem
         # draft.json 写临时目录,绝不能落到仓库(cwd)里留垃圾
@@ -99,6 +101,8 @@ class PublishConcurrencyTest(unittest.TestCase):
 
     @staticmethod
     def _stop_all(patches, harness):
+        # 先放行所有阻塞 worker 再撤 patch：worker 退出时还会 release 槽位，
+        # 若此时 patch 已 stop、信号量被换掉，就会 release 到别人身上。
         for p in reversed(patches):
             p.stop()
         harness.drafts.cleanup()
@@ -131,20 +135,33 @@ class PublishConcurrencyTest(unittest.TestCase):
             h.release_evt.set()
             self._stop_all(patches, h)
 
-    def test_api_channel_does_not_consume_browser_slot(self):
-        """浏览器槽位=1 且已被占时,百家号(API)仍应立即开跑。"""
+    def test_baijiahao_also_consumes_browser_slot(self):
+        """2026-11-30 百家号从失效 API 降级为浏览器发布后,也必须占浏览器槽位。
+
+        旧断言是「API 渠道不占槽」,但 CHANNEL_SUPPORT 现在全部是 browser,
+        没有 API 渠道了(见 dispatch_publication 注释)。同步到当前语义,
+        否则这条测试会稳定红——不是实现坏了,是测试停在旧世界上。
+        """
         h = _SlotHarness(slots=1)
         patches = h.patches()
         for p in patches:
             p.start()
         try:
             threads = self._run_workers(["sohu", "baijiahao"])
-            self.assertTrue(h.wait_entered(2), "API 渠道不该被浏览器槽位挡住")
+            # 槽位=1:先拿到槽的进 CLI,另一个停在 queued,不能两个同时进
+            self.assertTrue(h.wait_entered(1), "应有 worker 拿到槽位")
+            self.assertFalse(h.wait_entered(2, timeout=0.4), "百家号已是浏览器渠道,不能绕过槽位")
             with h.lock:
-                self.assertIn("pub-baijiahao", h.entered)
+                self.assertEqual(len(h.entered), 1)
+                # 没拿到槽的那个不写 running(保持 queued)
+                running = [p for p, ss in h.statuses.items() if "running" in ss]
+            self.assertEqual(len(running), 1, "排队的渠道不该写成 running")
             h.release_evt.set()
             for t in threads:
                 t.join(timeout=5)
+            with h.lock:
+                self.assertEqual(len(h.entered), 2, "槽位归还后排队的百家号应继续")
+                self.assertIn("pub-baijiahao", h.entered)
         finally:
             h.release_evt.set()
             self._stop_all(patches, h)
