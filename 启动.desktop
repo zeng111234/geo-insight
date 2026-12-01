@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=GEO Insight
+Name[zh_CN]=GEO 品牌可见度监测
+Comment=启动本机上的 GEO Insight 系统
+Exec=sh -c "cd \"$(dirname %k)\" && exec sh ./start.sh"
+Icon=applications-internet
+Terminal=true
+Categories=Office;Utility;
+StartupNotify=false
