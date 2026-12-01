@@ -551,7 +551,9 @@ def list_articles_grouped(conn: sqlite3.Connection, tenant_id: str) -> list[dict
     by_tracker: dict[str, list[dict]] = {}
     for r in rows:
         item = dict(r)
-        by_tracker.setdefault(item.pop("tracker_id"), []).append(item)
+        # 保留 tracker_id 在文章项里：前端分页列表（实际生效的那个渲染路径）
+        # 要按当前成稿客户过滤，没有这个字段就只能靠 client 分组反推，容易两套口径不一致。
+        by_tracker.setdefault(item["tracker_id"], []).append(item)
 
     clients = []
     for t in trackers:

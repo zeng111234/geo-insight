@@ -86,28 +86,24 @@ try {
   // 6) 文章列表默认只显示当前客户——切到无稿客户不该还堆着律所的草稿
   const scoped = await ev(`(function(){return {
     scope: document.getElementById('articleScope').value,
-    summary: document.getElementById('articleBar').innerText.slice(0,120),
-    blocks: Array.from(document.querySelectorAll('#articleBar .client-block')).map(function(b){return b.dataset.client}),
-    chips: document.querySelectorAll('#articleBar .chip').length
+    barText: document.getElementById('articleBar').innerText.slice(0,120),
+    titles: Array.from(document.querySelectorAll('#articleBar .article-title')).map(function(x){return x.textContent})
   }})()`);
   check(scoped.scope === 'current', "文章范围默认当前客户", scoped.scope);
-  check(scoped.blocks.length === 1 && scoped.blocks[0] === targetId,
-        "列表只显示当前客户的文章块", JSON.stringify(scoped.blocks).slice(0,80));
-  check(scoped.chips === 0, "无稿客户不显示任何草稿", String(scoped.chips));
-  check(/当前客户/.test(scoped.summary), "摘要标注了范围", scoped.summary.slice(0,50));
+  check(scoped.titles.length === 0, "无稿客户的实际列表不显示任何草稿", JSON.stringify(scoped.titles).slice(0,80));
+  check(/当前客户 · 文章/.test(scoped.barText), "列表摘要标注了当前客户范围", scoped.barText.slice(0,50));
 
   // 7) 切「全部客户」能恢复全局视图（运营一屏对比能力不能丢）
   await ev(`(function(){var s=document.getElementById('articleScope');
     s.value='all'; s.dispatchEvent(new Event('change')); return true})()`);
   await sleep(800);
   const allScope = await ev(`(function(){return {
-    blocks: document.querySelectorAll('#articleBar .client-block').length,
-    chips: document.querySelectorAll('#articleBar .chip').length,
-    summary: document.getElementById('articleBar').innerText.slice(0,60)
+    titles: Array.from(document.querySelectorAll('#articleBar .article-title')).slice(0,10).map(function(x){return x.textContent}),
+    barText: document.getElementById('articleBar').innerText.slice(0,80)
   }})()`);
-  check(allScope.blocks >= 5 && /21 篇文章/.test(allScope.summary), "全部客户视图仍可一屏对比",
-        JSON.stringify({blocks:allScope.blocks, summary:allScope.summary.slice(0,40)}));
-  check(/全部客户/.test(allScope.summary), "全部视图摘要正确", allScope.summary.slice(0,40));
+  check(allScope.titles.some(function(t){return /律所|刑事律师/.test(t)}), "全部客户视图能看到别的客户文章",
+        JSON.stringify(allScope.titles).slice(0,80));
+  check(/全部客户 · 文章 21 篇/.test(allScope.barText), "全部视图摘要正确", allScope.barText.slice(0,50));
 
   // 4) 生成请求的 URL 用的是当前 TRACKER（用拦截 fetch 验证，不真生成）
   const usesCurrent = await ev(`(function(){
@@ -122,6 +118,33 @@ try {
     return {ok:!btn.disabled && opts.length>0, opts:opts.slice(0,3)};
   })()`);
   check(usesCurrent.ok === true, "切换后生成入口仍可用且绑定新对象问题", JSON.stringify(usesCurrent.opts));
+
+  // 8) 切到惠策（有稿的真实客户）：列表 + 编辑器都只剩惠策的内容
+  const hcId = await ev(`(function(){
+    var s=document.getElementById('trackerSwitch');
+    var scope=document.getElementById('articleScope');
+    scope.value='current'; scope.dispatchEvent(new Event('change'));
+    var o=Array.from(s.options).find(function(x){return /惠策/.test(x.text)});
+    if(!o) return '';
+    s.value=o.value; s.dispatchEvent(new Event('change'));
+    return o.value;
+  })()`);
+  check(!!hcId, "找到惠策客户", String(hcId).slice(0,8));
+  await sleep(3000);
+  const hc = await ev(`(function(){return {
+    tracker: new URLSearchParams(location.search).get('tracker'),
+    scope: document.getElementById('articleScope').value,
+    barText: document.getElementById('articleBar').innerText.slice(0,120),
+    titles: Array.from(document.querySelectorAll('#articleBar .article-title')).map(function(x){return x.textContent}).slice(0,10),
+    editorTitle: document.getElementById('title').value,
+    label: document.getElementById('trackerLabel').textContent
+  }})()`);
+  check(hc.tracker === hcId, "URL 是惠策", String(hc.tracker).slice(0,8));
+  check(hc.titles.length === 2 && hc.titles.every(function(t){return /GEO服务|可核验案例|公开信源/.test(t)}),
+        "实际列表只有惠策的 2 篇文章（无律所稿）", JSON.stringify(hc.titles).slice(0,90));
+  check(/当前客户 · 文章 2 篇/.test(hc.barText), "列表计数只有惠策 2 篇", hc.barText.slice(0,40));
+  check(/GEO服务|可核验案例|公开信源/.test(hc.editorTitle), "编辑器打开的是惠策文章，不是律所稿", hc.editorTitle.slice(0,40));
+  check(/惠策/.test(hc.label), "顶部标签是惠策", hc.label.slice(0,40));
 
   check(errors.length === 0, "全程无 JS 异常", errors.join(";").slice(0, 120));
   const failed = results.filter((x) => !x).length;

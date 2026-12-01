@@ -1116,6 +1116,20 @@ class StudioClientSwitchContractTest(unittest.TestCase):
         self.assertIn('"当前客户" : "全部客户"', render, "范围文案没区分当前/全部")
         self.assertIn('state.articleScope = this.value', self.html, "范围开关没接线")
 
+    def test_filter_is_in_the_effective_renderer(self):
+        # 页面上有两套列表渲染：renderGroupedArticles（客户分组）和 renderArticleBar
+        # （分页表格）。selectArticle 调后者，它才是用户实际看到的——过滤必须落在
+        # 后者，只改前者是死代码（2026-12-01 我踩过：用户说"还是全部出来"）。
+        self.assertIn("function visibleArticles()", self.html, "缺生效渲染器的过滤函数")
+        view = self.html[self.html.index("function renderArticleBar()"):]
+        view = view[:view.index("\n}\n") + 3]
+        self.assertIn("visibleArticles()", view, "生效的分页列表没有按客户过滤")
+        # 后端 grouped 接口必须给文章项带 tracker_id，前端才能按文章过滤
+        repo = (PROJECT_ROOT / "backend" / "src" / "geo" / "repositories" / "sqlite_repository.py").read_text(encoding="utf-8")
+        grouped = repo[repo.index("def list_articles_grouped"):]
+        grouped = grouped[:grouped.index("\ndef ") + 1 if grouped.index("\ndef ") > 0 else len(grouped)]
+        self.assertIn('item["tracker_id"]', grouped, "后端没保留文章的 tracker_id 字段")
+
     def test_no_cross_client_article_fallback(self):
         # 切到没稿的客户时，load() 不能回退加载全局第一篇（别的客户的稿），
         # 否则编辑器显示 A 客户文章、用户却在给 B 客户写——保存即串对象。

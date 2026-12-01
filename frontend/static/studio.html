@@ -753,11 +753,28 @@ function renderGroupedArticles() {
   }
 }
 
+// 分页文章列表实际可见的文章：默认只当前客户，运营可切「全部客户」。
+// 这是页面真正生效的列表（selectArticle 里调 renderArticleBar），
+// renderGroupedArticles 只是客户分组概览、会被它覆盖——过滤必须落在这里。
+function visibleArticles() {
+  return (state.articles || []).filter(function (a) {
+    if (state.articleScope === "all") return true;
+    // 文章项带 tracker_id（后端 grouped 接口保留了该字段）；
+    // 老数据万一没有该字段，用 client 分组反推兜底，别让过滤失效。
+    if (a.tracker_id) return a.tracker_id === TRACKER;
+    var group = (state.clients || []).find(function (c) {
+      return (c.articles || []).some(function (x) { return x.id === a.id; });
+    });
+    return !group || group.tracker_id === TRACKER;
+  });
+}
+
 function renderArticleBar() {
   const bar = $("articleBar");
-  const all = state.articles;
+  const all = visibleArticles();
+  const scopeText = state.articleScope === "all" ? "全部客户" : "当前客户";
   if (!all.length) {
-    bar.innerHTML = '<span class="pill">文章</span><span class="empty">该监控对象下还没有文章</span>';
+    bar.innerHTML = '<span class="pill">' + scopeText + ' · 文章</span><span class="empty">该客户下还没有文章。点「✦ AI 生成文章」写第一篇。</span>';
     return;
   }
   const q = state.articleQuery.trim().toLowerCase();
@@ -780,7 +797,8 @@ function renderArticleBar() {
   if (state.articlePage < 1) state.articlePage = 1;
   const slice = matched.slice((state.articlePage - 1) * ARTICLE_PAGE_SIZE, state.articlePage * ARTICLE_PAGE_SIZE);
 
-  // 当前文章钉在最前：即使被搜索过滤掉也不能消失，否则用户不知道自己在哪篇
+  // 当前文章钉在最前：即使被搜索过滤掉也不能消失，否则用户不知道自己在哪篇。
+  // 但如果它压根不属于当前客户（切客户前的旧稿），绝不能钉出来——那是串客户。
   const current = all.find((a) => a.id === state.articleId);
   const pinned = current && !slice.some((a) => a.id === current.id) ? articleChip(current, true) : "";
   const STATUS_FILTERS = [["", "全部"], ["draft", "草稿"], ["review", "待审核"], ["published", "已发布"]];
@@ -807,7 +825,7 @@ function renderArticleBar() {
     '<span class="empty">没有匹配的文章</span>';
 
   const head = '<div class="article-th"><span>标题</span><span>状态</span><span>更新时间</span><span>发布</span></div>';
-  bar.innerHTML = '<span class="pill">文章 ' + all.length + " 篇</span>" + filterBar + search + nav +
+  bar.innerHTML = '<span class="pill">' + scopeText + ' · 文章 ' + all.length + " 篇</span>" + filterBar + search + nav +
     '<span class="article-chips">' + head + pinned + chips + "</span>";
 
   bar.querySelectorAll(".chip").forEach((el) => {
@@ -1624,7 +1642,9 @@ async function load() {
     // 显式 ?article= 深链接仍可打开任意客户的文章（分享链接场景）。
     // 但没有深链接时只取当前客户自己的稿子——不能回退到全局第一篇，
     // 否则切到没稿的客户会把别的客户文章塞进编辑器，用户一保存就串对象。
-    if (state.articles.some(function (a) { return a.id === wanted; })) {
+    const wantedArticle = state.articles.find(function (a) { return a.id === wanted; });
+    // 深链接也要属于当前客户才打开——否则拿着惠策对象却编辑律所文章，等于串客户。
+    if (wantedArticle && (!wantedArticle.tracker_id || wantedArticle.tracker_id === TRACKER)) {
       await selectArticle(wanted);
       return;
     }
@@ -1632,7 +1652,8 @@ async function load() {
     if (mine.length) {
       await selectArticle(mine[0].id);
     } else {
-      clearEditor();   // 当前客户 0 篇：显示空态，不越界加载别人的稿
+      clearEditor();        // 当前客户 0 篇：显示空态，不越界加载别人的稿
+      renderArticleBar();   // 列表也要跟着清空，不能停在旧客户的稿子上
     }
   } catch (e) {
     $("articleBar").innerHTML = '<span class="err" style="color:var(--red)">读取失败：' + esc(e.message) + "</span>";
@@ -2089,9 +2110,11 @@ $("industryFilter").addEventListener("change", function () {
 });
 
 // 文章范围：当前客户 / 全部客户。默认当前，切客户后列表自动跟随。
+// 只调 renderArticleBar——它是实际生效的列表。再调 renderGroupedArticles 会
+// 把分页列表覆盖成客户分组视图，用户看到的范围开关就不起作用了。
 $("articleScope").addEventListener("change", function () {
   state.articleScope = this.value;
-  renderGroupedArticles();
+  renderArticleBar();
 });
 
 // 成稿客户切换：事件委托到下拉本身，只绑一次。
