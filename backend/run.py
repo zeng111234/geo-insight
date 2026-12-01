@@ -27,6 +27,14 @@ from pathlib import Path
 BACKEND_DIR = Path(__file__).resolve().parent
 SRC_DIR = BACKEND_DIR / "src"
 sys.path.insert(0, str(SRC_DIR))
+# 便携依赖目录：依赖包（starlette/uvicorn/multipart 等，全是纯 Python）已随仓库
+# 一起 vendor 在这里。放在 sys.path 最前面，作用有两条：
+#   1. 目标机器没装 pip / 装不上三方库时，直接用仓库自带的，无需联网；
+#   2. 系统里已装了更高版本也不抢——本地这份先命中，版本行为可预期。
+# 不覆盖标准库（vendor 里只有三方包），所以不会影响 sqlite3/json 等内置模块。
+VENDOR_DIR = BACKEND_DIR / "vendor"
+if VENDOR_DIR.is_dir():
+    sys.path.insert(0, str(VENDOR_DIR))
 # 让 geo.db 始终落在 backend/ 下，不受调用时工作目录影响
 os.chdir(BACKEND_DIR)
 

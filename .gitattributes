@@ -3,3 +3,6 @@
 *.bat text eol=crlf
 *.cmd text eol=crlf
 *.vbs text eol=crlf
+# shell 脚本恰恰相反：必须 LF。CRLF 会让 Linux/鸿蒙 上的 sh 报
+# "$'\r': command not found"，整段脚本直接失败。
+*.sh text eol=lf
