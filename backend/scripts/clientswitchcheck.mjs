@@ -30,6 +30,15 @@ try {
   await send("Page.navigate", { url: BASE + "/studio" }); await sleep(3000);
   if (await ev("location.pathname") === "/login") { console.log("FAIL  未能登录进入工作室"); process.exitCode = 1; }
 
+  // 0) 演示数据打标：辽征·律所（假数据）带「演示数据」，勋证（真实案例）不带
+  const demoMark = await ev(`(function(){var s=document.getElementById('trackerSwitch');
+    var opts=Array.from(s.options);
+    var fake=opts.find(function(o){return /辽征 · 律所/.test(o.text)});
+    var real=opts.find(function(o){return /勋证/.test(o.text)});
+    return {fakeLabel:fake?fake.text:'', realLabel:real?real.text:''}})()`);
+  check(/演示数据/.test(demoMark.fakeLabel), "假数据对象打了演示标记", demoMark.fakeLabel);
+  check(!/演示数据/.test(demoMark.realLabel), "真实案例不打演示标记", demoMark.realLabel);
+
   // 1) 下拉存在且列出全部对象（库里 5 个）
   const opts = await ev(`(function(){var s=document.getElementById('trackerSwitch');
     return s ? {count:s.options.length, labels:Array.from(s.options).map(function(o){return o.text})} : null})()`);
@@ -42,6 +51,7 @@ try {
 
   // 3) 切到华辰教育（教培），URL / 标签 / 问题列表都应跟着变
   const beforeUrl = await ev("location.search");
+  await ev(`window.__switchNode = document.getElementById('trackerSwitch').options[0]`);
   const targetId = await ev(`(function(){var s=document.getElementById('trackerSwitch');
     var o=Array.from(s.options).find(function(x){return /教育|华辰/.test(x.text)});
     if(!o)return ''; s.value=o.value; s.dispatchEvent(new Event('change')); return o.value})()`);
@@ -54,6 +64,9 @@ try {
     sel: document.getElementById('trackerSwitch').value,
     qCount: document.getElementById('newQuestion').options.length - 1
   }})()`);
+  const sameNode = await ev(`window.__switchNode === document.getElementById('trackerSwitch').options[0]`);
+  check(sameNode === true, "切换后下拉选项未被重建（不抽搐）");
+
   check(after.search.indexOf(targetId) >= 0, "URL 同步到新对象", after.search.slice(0, 60));
   check(after.sel === targetId, "下拉选中值与对象一致");
   check(/教育|华辰/.test(after.label), "顶部标签显示新客户", after.label.slice(0, 50));

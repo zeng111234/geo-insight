@@ -1519,24 +1519,52 @@ async function loadTrackerLabel() {
     state.trackers = items;
     const sel = $("trackerSwitch");
     if (sel) {
-      sel.innerHTML = items.map(function (t) {
-        return '<option value="' + esc(t.id) + '"' + (t.id === TRACKER ? " selected" : "") + ">" +
-          esc(t.name || t.brand_name || t.id) + "</option>";
-      }).join("");
-      // URL 带了不在列表里的 tracker（比如库被重置过）：补一个占位项，
-      // 让下拉显示与 TRACKER 一致，别让选中值和显示对不上。
-      if (TRACKER && !items.some(function (t) { return t.id === TRACKER; })) {
-        sel.insertAdjacentHTML("afterbegin", '<option value="' + esc(TRACKER) + '" selected>（当前对象）</option>');
+      // 只在选项集合真的变了才重建 innerHTML。切换客户时 load() 也会走到这里，
+      // 每次重建整个 <select> 会让下拉闪一下（用户说的"抽搐"）——客户没增删时
+      // 只改 selectedValue 即可，别动 DOM 结构。
+      const ids = items.map(function (t) { return t.id; });
+      const current = Array.from(sel.options).map(function (o) { return o.value; });
+      // 演示标记写在 option 文本里，所以文本也是"集合"的一部分——
+      // 对象从演示改成真实时文本要跟着变，不能只看 id。
+      const texts = items.map(function (t) {
+        return (t.name || t.brand_name || t.id) + (isDemoTracker(t) ? " · 演示数据" : "");
+      });
+      const currentTexts = Array.from(sel.options).map(function (o) { return o.text; });
+      const sameSet = current.length === ids.length && ids.every(function (id) { return current.indexOf(id) >= 0; })
+        && texts.every(function (text, i) { return currentTexts[i] === text; });
+      if (!sameSet) {
+        // 演示标记已在 texts[] 里算好，这里直接用，别重复解析 settings。
+        sel.innerHTML = items.map(function (t, i) {
+          return '<option value="' + esc(t.id) + '">' + esc(texts[i]) + "</option>";
+        }).join("");
       }
+      // URL 带了不在列表里的 tracker（比如库被重置过）：补一个占位项。
+      if (TRACKER && !ids.some(function (id) { return id === TRACKER; })
+          && !current.some(function (id) { return id === TRACKER; })) {
+        sel.insertAdjacentHTML("afterbegin", '<option value="' + esc(TRACKER) + '">（当前对象）</option>');
+      }
+      sel.value = TRACKER;   // 只切选中值，不重建选项——这是不抽搐的关键
     }
     updateTrackerLabel();
   } catch (e) { /* 名字读不到不影响主流程，保留默认文案 */ }
 }
 
+// 对象自己声明的演示标记（settings.service.package / table1.intro 含「演示/虚构」）。
+// 不写死对象 ID——哪个对象算演示由它自己的资料说了算。
+function isDemoTracker(t) {
+  try {
+    var cfg = JSON.parse((t && t.settings) || "{}");
+    var pkg = (cfg.service && cfg.service.package) || "";
+    var intro = ((cfg.assets && cfg.assets.table1) || {}).intro || "";
+    return /演示|虚构/.test(pkg) || /演示|虚构/.test(intro);
+  } catch (e) { return false; }
+}
+
 function updateTrackerLabel() {
   const items = state.trackers || [];
   const cur = items.find(function (t) { return t.id === TRACKER; });
-  if (cur) $("trackerLabel").textContent = (cur.name || cur.brand_name) + " · 内容成稿与发布";
+  if (cur) $("trackerLabel").textContent = (cur.name || cur.brand_name)
+    + (isDemoTracker(cur) ? " · 演示数据" : "") + " · 内容成稿与发布";
 }
 
 // 切换成稿客户：更新 TRACKER + URL，重置问题缓存并清空当前文章。

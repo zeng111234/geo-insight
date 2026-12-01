@@ -1097,7 +1097,12 @@ class StudioClientSwitchContractTest(unittest.TestCase):
         label_fn = self.html[self.html.index("async function loadTrackerLabel"):]
         label_fn = label_fn[:label_fn.index("\n}\n") + 3]
         self.assertIn('api("/trackers")', label_fn, "下拉选项不是从真实对象列表来")
-        self.assertIn('t.id === TRACKER ? " selected"', label_fn, "当前对象没被选中")
+        self.assertIn("sel.value = TRACKER", label_fn, "当前对象没被选中")
+        self.assertIn("sameSet", label_fn, "切换客户时重建了整个下拉（抽搐）")
+        self.assertIn("isDemoTracker(t)", label_fn, "下拉没用共享的演示判定")
+        demo_fn = self.html[self.html.index("function isDemoTracker"):]
+        demo_fn = demo_fn[:demo_fn.index("\n}\n") + 3]
+        self.assertIn("cfg.service && cfg.service.package", demo_fn, "演示标记没从对象资料读，写死了 ID")
 
     def test_no_cross_client_article_fallback(self):
         # 切到没稿的客户时，load() 不能回退加载全局第一篇（别的客户的稿），
