@@ -952,5 +952,89 @@ class AddQuestionEntryTest(unittest.TestCase):
         self.assertIn("跳过重复", self.monitor, "去重结果要回显，否则用户以为没加上")
 
 
+class AuditRound2TextContract(unittest.TestCase):
+    """2026-12-01 第二轮审查的文案/时序修复，防回退。"""
+
+    @classmethod
+    def setUpClass(cls):
+        root = PROJECT_ROOT / "frontend" / "static"
+        cls.monitor = (root / "monitor.html").read_text(encoding="utf-8")
+        cls.settings = (root / "settings.html").read_text(encoding="utf-8")
+        cls.login = (root / "login.html").read_text(encoding="utf-8")
+        cls.update = (root / "update.html").read_text(encoding="utf-8")
+        cls.readme = (PROJECT_ROOT / "README.md").read_text(encoding="utf-8")
+
+    def test_no_hardcoded_long_tail_once(self):
+        for name, src in (("monitor", self.monitor), ("settings", self.settings)):
+            self.assertNotIn("长尾 1 次", src, f"{name} 仍写死长尾 1 次（实际已改 3）")
+            self.assertNotIn("长尾（每日 1 次）", src, f"{name} 的下拉仍写死次数")
+        self.assertIn("按采样计划", self.monitor, "采样次数应指向真实计划，不写死")
+
+    def test_competitor_empty_state_not_claiming_missing_feature(self):
+        self.assertNotIn("自动识别竞品提及还没做", self.monitor)
+
+    def test_login_points_to_real_password_source(self):
+        self.assertIn("team.local.bat", self.login)
+        self.assertNotIn("终端打印的提示", self.login, "run.py 根本不打印密码")
+
+    def test_update_waits_for_grace_before_health_poll(self):
+        self.assertIn("graceMs", self.update, "更新页没等过 worker 宽限期就轮询")
+        self.assertIn("healthyStreak", self.update, "单次健康检查不该触发刷新")
+
+    def test_readme_matches_start_scripts(self):
+        self.assertIn("start-team.bat", self.readme)
+        self.assertNotIn("baijiahao_check.py", self.readme, "README 仍指向已删除的百家号 API 脚本")
+
+    def test_channel_platform_list_not_from_existing_accounts(self):
+        """删光某平台账号后必须还能加回来（2026-12-01 审查）。
+
+        后端白名单和前端下拉若都从「库里已有账号」推导，就会形成死锁。
+        """
+        app_src = (PROJECT_ROOT / "backend" / "src" / "geo" / "api" / "app.py").read_text(encoding="utf-8")
+        studio = (PROJECT_ROOT / "frontend" / "static" / "studio.html").read_text(encoding="utf-8")
+        self.assertIn("available_platforms", app_src, "渠道列表没下发静态平台清单")
+        self.assertIn("CHANNEL_SUPPORT.get(platform_key)", app_src, "建号白名单没用静态清单")
+        self.assertNotIn("SELECT platform_name FROM channel_account", app_src, "白名单仍依赖已有账号")
+        self.assertIn("state.availablePlatforms", studio, "前端下拉没用后端下发的平台清单")
+
+    def test_publish_poll_does_not_rewrite_editor(self):
+        """发布轮询不能重绘编辑器，否则覆盖用户未保存的正文（2026-12-01 审查）。"""
+        import re
+
+        studio = (PROJECT_ROOT / "frontend" / "static" / "studio.html").read_text(encoding="utf-8")
+        block = re.search(r"async function pollArticleUntilSettled\(\) \{(.*?)\n\}", studio, re.S)
+        self.assertIsNotNone(block, "找不到发布轮询函数")
+        body = block.group(1)
+        self.assertNotIn("selectArticle", body, "轮询调了 selectArticle，会重绘编辑器")
+        self.assertNotIn("renderEditor", body, "轮询调了 renderEditor，会覆盖正文")
+        self.assertIn("/articles/", body, "轮询应只拉文章状态")
+
+    def test_home_assistant_follows_tracker_switch(self):
+        """首页切换监控对象后，助手必须同步对象并清掉旧对话（2026-12-01 审查）。"""
+        index = (PROJECT_ROOT / "frontend" / "static" / "index.html").read_text(encoding="utf-8")
+        ui = (PROJECT_ROOT / "frontend" / "static" / "assistant-ui.js").read_text(encoding="utf-8")
+        self.assertIn("homeAssistant.setTracker(state.tracker)", index)
+        self.assertIn("setTracker: function (id)", ui, "助手没有同步对象的方法")
+        self.assertIn("messages = []", ui, "切换对象应清掉旧对象对话，避免串味")
+
+    def test_publish_lock_dedupes_and_releases_on_error(self):
+        """同平台多账号不该自己锁自己；入队异常必须归还锁（2026-12-01 审查）。"""
+        app_src = (PROJECT_ROOT / "backend" / "src" / "geo" / "api" / "app.py").read_text(encoding="utf-8")
+        publish_block = app_src[app_src.index("async def publish_article"):app_src.index("async def meta_channels")]
+        self.assertIn("not in keys", publish_block, "拿锁前没按 platform_key 去重")
+        self.assertIn("except Exception:", publish_block, "入队异常没有兜底")
+        self.assertIn("locked_keys.clear()", publish_block, "异常后锁没归还")
+
+    def test_all_metric_queries_respect_active_question_set(self):
+        """切到空问题集后，所有指标查询都要归零，不能有的 0 有的旧值（2026-12-01 审查）。"""
+        src = (PROJECT_ROOT / "backend" / "src" / "geo" / "repositories" / "sqlite_repository.py").read_text(encoding="utf-8")
+        for name in ("window_counts", "competitor_ranking_rows", "competitor_cooccurrence_rows",
+                     "sentiment_by_model_rows", "channel_sample_rows"):
+            start = src.index(f"def {name}(")
+            end = src.find("\ndef ", start + 1)
+            block = src[start:end if end > 0 else len(src)]
+            self.assertIn("active_question_clause", block, f"{name} 没挂生效问题集谓词")
+
+
 if __name__ == "__main__":
     unittest.main()

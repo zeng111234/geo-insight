@@ -110,15 +110,32 @@
   });
 
   function waitForRestart(seconds) {
-    var deadline = Date.now() + (seconds + 30) * 1000;
+    // 后端 worker 延迟 WORKER_GRACE_SECONDS 才换文件重启；回执里的
+    // restart_seconds 已包含这段宽限期。在它过去之前 /health 仍是旧服务，
+    // 立刻轮询会误判「更新完成」并刷回旧版本（2026-12-01 审查）。
+    var graceMs = (seconds || 10) * 1000;
+    var startedAt = Date.now();
+    var deadline = startedAt + graceMs + 60000;
+    var healthyStreak = 0;
     (function poll() {
+      // 宽限期内不探测，避免命中旧服务。
+      if (Date.now() < startedAt + graceMs) {
+        setTimeout(poll, Math.min(2000, startedAt + graceMs - Date.now()));
+        return;
+      }
       fetch("/health").then(function (res) {
         if (!res.ok) throw new Error("not ok");
         return res.json();
       }).then(function () {
-        // 服务回来了——停 1 秒让它完成启动收尾，然后整页刷新看新版本
-        setTimeout(function () { window.location.reload(); }, 1000);
+        // 连续两次健康才刷新：单次可能是重启过程中的旧进程余晖。
+        healthyStreak += 1;
+        if (healthyStreak >= 2) {
+          window.location.reload();
+        } else {
+          setTimeout(poll, 2000);
+        }
       }).catch(function () {
+        healthyStreak = 0;
         if (Date.now() < deadline) setTimeout(poll, 2000);
         else $("progress").textContent = "等了很久服务还没回来：看服务窗口有没有报错，或手动双击 start-team.bat。";
       });

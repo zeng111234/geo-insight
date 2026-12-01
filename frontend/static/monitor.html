@@ -343,7 +343,7 @@
         <textarea id="ntQuestions" rows="3" placeholder="武汉火锅哪家好吃？&#10;*哪家律所比较专业？"></textarea></label>
       <div class="field"><span>采集渠道（建后按已接入渠道安排）</span>
         <div id="ntChannels" class="nt-channels">加载中…</div></div>
-      <div class="notice warn">保存后按已接入渠道安排采样：核心 3 次 / 长尾 1 次。未接入渠道不会画空图、不填假数据。</div>
+      <div class="notice warn">保存后按已接入渠道安排采样；每类问题的采样次数以该对象的采样计划为准。未接入渠道不会画空图、不填假数据。</div>
       <div id="ntError"></div>
     </div>
     <div class="dialog-foot">
@@ -702,8 +702,8 @@
       // 把 100% 当作"监控效果好"的证据。
       var named = brandName && q.text.indexOf(brandName) >= 0;
       var tierTip = q.tier === "core"
-        ? "核心问题：高频通用问法，每天采样 3 次"
-        : "长尾问题：更具体的搜索句，每天采样 1 次";
+        ? "核心问题：高频通用问法，采样次数见该对象的采样计划"
+        : "长尾问题：更具体的搜索句，采样次数见该对象的采样计划";
       return "<tr><td>" +
         '<a class="q-link" href="' + detailUrl + '" title="查看该问题的答案明细">' + esc(q.text) + "</a>" +
         (named ? ' <span class="tag warn" title="问题直接写出品牌名，提及率会虚高，参考价值低">含品牌名</span>' : "") +
@@ -765,7 +765,7 @@
       (qRows || '<tr><td colspan="6"><div class="empty">当前没有启用中的问题</div></td></tr>') +
       "</tbody></table></div>" +
       '<div class="q-legend">' +
-      "<b>核心</b>＝高频通用问法（每天 3 次采样）；<b>长尾</b>＝更具体、搜索量低但意图明确的句子（每天 1 次）。" +
+      "<b>核心</b>＝高频通用问法；<b>长尾</b>＝更具体、搜索量低但意图明确的句子。每类每周期采几次，以该对象的采样计划为准。" +
       "单题样本少于 " + G.num(perf.totals.min_samples) + " 条时只标「样本少·待积累」，不显示提及率——" +
       "避免 1 条样本的 100% 被误读成稳定表现。点问题名看这条问题的全部答案明细。" +
       "</div></div>" +
@@ -801,7 +801,7 @@
     var qDetail = activeQ
       ? '<div class="q-detail"><b>问题详情 · ' + esc(activeQ.text) + "</b>" +
         '<span class="tag ' + (activeQ.tier === "core" ? "core" : "") + '">' +
-        (activeQ.tier === "core" ? "核心 · 每天 3 次采样" : "长尾 · 每天 1 次采样") + "</span>" +
+        (activeQ.tier === "core" ? "核心 · 按采样计划" : "长尾 · 按采样计划") + "</span>" +
         '<span class="muted">下面是这条问题的全部答案与证据</span></div>'
       : "";
     box.innerHTML = '<div class="ans-toolbar"><span class="muted">监控问题</span>' +
@@ -1310,8 +1310,7 @@
     var items = d.items || [];
     if (!items.length) {
       $("tabBody").innerHTML = '<div class="tab-pad"><div class="notice warn">' +
-        "当前周期没有竞品提及。导入时在 mentions 里标 subject_type=competitor 才会有数据；" +
-        "自动识别竞品提及还没做。</div></div>";
+        "当前周期没有竞品提及。竞品提及是从答案里自动识别的，换个时间范围或补充竞品别名后再看。</div></div>";
       return;
     }
     var max = items[0].mentions || 1;

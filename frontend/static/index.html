@@ -171,6 +171,8 @@ $("assistantBtn").addEventListener("click", function () {
       container: $("drawerBody"), trackerId: state.tracker, notify: toast
     });
   } else {
+    // 用户可能已经切换了监控对象——同步给助手，避免回答仍基于旧对象。
+    homeAssistant.setTracker(state.tracker);
     homeAssistant.render();
   }
 });

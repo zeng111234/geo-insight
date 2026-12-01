@@ -8,8 +8,8 @@
 
 ## 三分钟演示路径
 
-1. **双击 `start.bat`**（Python **3.11+**，推荐 3.12；不装依赖、不用 Docker）。浏览器自动打开**登录页**，
-   账号已预填，密码 `admin123`（启动日志也会打印）。登录后进入看板。
+1. **双击 `start.bat`**（Python **3.11+**，推荐 3.12；不装依赖、不用 Docker）。它以免鉴权模式启动并直接打开看板，不需要登录。
+   需要登录保护时用 `start-team.bat`：账号已预填，密码取自 `backend/data/team.local.bat` 的 `GEO_ADMIN_PASSWORD`，未配置时为默认值 `admin123`。
 2. 看板 `/`：8 张指标卡 → 趋势 → 问答明细 → 信源明细。可主动讲三句：
    - 平均排名显示「样本不足」，是因为只有 2 个带列表位次的样本，**低于 3 条不给数字**（口径规则，不是 bug）；
    - 点指标卡会下钻到构成该指标的样本，再点可看答案原文与引用；
@@ -325,7 +325,7 @@ python scripts/zhihu_publish.py login               # 知乎:创作中心(www.zh
 python scripts/zhihu_publish.py publish draft.json
 python scripts/wechat_publish.py login              # 公众号:mp.weixin.qq.com 扫码
 python scripts/wechat_publish.py publish draft.json   # 默认只存草稿箱
-python scripts/baijiahao_check.py --init            # 百家号:开放平台 API(需后台密钥)
+python scripts/baijiahao_publish.py login           # 百家号:浏览器扫码登录(开放平台 API 已下线)
 ```
 
 - draft.json 通用字段 `title` / `content_html`；各渠道标题字数限制不同（百家号 8-40、搜狐 5-72、知乎 2-100、公众号 ≤64），长度不对在**开浏览器之前**就拒绝。

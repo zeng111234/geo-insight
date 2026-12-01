@@ -272,6 +272,14 @@
     if (!opts.trackerId) loadTrackers(); else render();
     return {
       render: render,
+      setTracker: function (id) {
+        if (!id || id === trackerId) return;
+        // 首页切换监控对象后必须同步助手的对象，否则回答仍基于旧对象快照。
+        // 同时清空对话历史——旧回答属于另一个对象，留着会串味（2026-12-01 审查）。
+        trackerId = id;
+        messages = [];
+        render();
+      },
       destroy: function () { destroyed = true; }
     };
   }

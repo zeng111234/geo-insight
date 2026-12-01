@@ -792,6 +792,7 @@ def window_counts(
         FROM answer a
         LEFT JOIN mention m ON m.answer_id = a.id AND m.subject_type = 'own'
         WHERE a.tracker_id = ? AND a.is_valid = 1
+          AND {active_question_clause("a")}
           AND {day_of('a.collected_at')} BETWEEN ? AND ?
           {'AND a.client = ?' if client else ''}
         """,
@@ -1049,6 +1050,7 @@ def competitor_ranking_rows(
         JOIN answer a ON a.id = m.answer_id
         JOIN brand b ON b.id = m.brand_id
         WHERE a.tracker_id = ? AND a.is_valid = 1 AND m.subject_type = 'competitor'
+          AND {active_question_clause("a")}
           AND {day_of('a.collected_at')} BETWEEN ? AND ?
           {'AND a.client = ?' if client else ''}
         GROUP BY b.id, b.name
@@ -1076,6 +1078,7 @@ def competitor_cooccurrence_rows(
         JOIN brand b1 ON b1.id = m1.brand_id
         JOIN brand b2 ON b2.id = m2.brand_id
         WHERE a.tracker_id = ? AND a.is_valid = 1
+          AND {active_question_clause("a")}
           AND {day_of('a.collected_at')} BETWEEN ? AND ?
           {'AND a.client = ?' if client else ''}
         GROUP BY b1.name, b2.name
@@ -1109,6 +1112,7 @@ def sentiment_by_model_rows(
         FROM answer a
         LEFT JOIN mention m ON m.answer_id = a.id AND m.subject_type = 'own'
         WHERE a.tracker_id = ? AND a.is_valid = 1
+          AND {active_question_clause("a")}
           AND {day_of('a.collected_at')} BETWEEN ? AND ?
           {'AND a.client = ?' if client else ''}
         GROUP BY a.model_key
@@ -1216,6 +1220,7 @@ def channel_sample_rows(
         FROM answer a
         LEFT JOIN mention m ON m.answer_id = a.id AND m.subject_type = 'own'
         WHERE a.tracker_id = ? AND a.is_valid = 1
+          AND {active_question_clause("a")}
           AND {day_of('a.collected_at')} BETWEEN ? AND ?
         GROUP BY a.model_key, a.client
         """,

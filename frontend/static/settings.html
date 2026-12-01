@@ -196,8 +196,8 @@ if (location.protocol === "file:") {
             <div class="row">
               <label class="field" style="margin:0"><span>其余问题默认</span>
                 <select id="defaultTier">
-                  <option value="long_tail">长尾（每日 1 次）</option>
-                  <option value="core">核心（每日 3 次）</option>
+                  <option value="long_tail">长尾</option>
+                  <option value="core">核心</option>
                 </select>
               </label>
               <span class="spacer"></span>
@@ -275,7 +275,7 @@ if (location.protocol === "file:") {
       </div>
       <label class="field"><span>别名（逗号分隔）</span><input id="nAliases" type="text" placeholder="简称, 英文名" /></label>
       <label class="field"><span>竞品（逗号分隔）</span><input id="nCompetitors" type="text" /></label>
-      <div class="notice warn">保存后不会自动产生数据：先导入问题集，系统才按核心 3 次 / 长尾 1 次安排采样。</div>
+      <div class="notice warn">保存后不会自动产生数据：先导入问题集，系统才会按该对象的采样计划安排采集。</div>
       <div id="newError"></div>
     </div>
     <div class="dialog-foot">

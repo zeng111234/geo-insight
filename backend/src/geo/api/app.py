@@ -889,7 +889,14 @@ async def list_channels(request: Request):
         for c in items:
             support = publish_service.CHANNEL_SUPPORT.get(c["platform_key"])
             c["support"] = support["kind"] if support else None
-        return JSONResponse({"items": items})
+        # 可添加的平台来自静态发布器清单，不从「库里已有账号」推导——
+        # 否则删掉某平台最后一个账号后，前端下拉和后端白名单都永远回不来（2026-12-01 审查）。
+        platforms = [
+            {"key": key, "name": publish_service.CHANNEL_NAMES.get(key, key),
+             "support": support["kind"]}
+            for key, support in publish_service.CHANNEL_SUPPORT.items()
+        ]
+        return JSONResponse({"items": items, "available_platforms": platforms})
     finally:
         conn.close()
 
@@ -899,7 +906,8 @@ async def create_channel(request: Request):
 
     诚实边界：同平台账号共用浏览器登录态（profile 按平台共享），新增账号只是
     一条独立记录、需单独连接；account_name 用于区分（如「企业号」「个人号」）。
-    平台必须已在库里存在（复用其 platform_name），不接受任意 platform_key。
+    平台必须在静态发布器清单 CHANNEL_SUPPORT 里，不接受任意 platform_key。
+    不再要求库里已有同平台账号——否则新租户/删光账号后永远加不回来。
     """
     payload = await _json_body(request)
     if isinstance(payload, JSONResponse):
@@ -911,16 +919,12 @@ async def create_channel(request: Request):
     conn = db.connect()
     try:
         tenant_id = _tenant(request)
-        # 平台白名单 = 库里已有账号的 platform_key → platform_name（seed 过的平台）
-        known = conn.execute(
-            "SELECT platform_name FROM channel_account WHERE tenant_id = ? AND platform_key = ? LIMIT 1",
-            (tenant_id, platform_key),
-        ).fetchone()
-        if not known:
-            return _error(request, "VALIDATION_ERROR", "未知平台：该平台尚未在系统中登记", 400)
-        ch = repo.create_channel(conn, tenant_id, platform_key, known["platform_name"], account_name)
         support = publish_service.CHANNEL_SUPPORT.get(platform_key)
-        ch["support"] = support["kind"] if support else None
+        if not support:
+            return _error(request, "VALIDATION_ERROR", "未知平台：没有对应的发布器", 400)
+        platform_name = publish_service.CHANNEL_NAMES.get(platform_key, platform_key)
+        ch = repo.create_channel(conn, tenant_id, platform_key, platform_name, account_name)
+        ch["support"] = support["kind"]
         return JSONResponse(ch, status_code=201)
     finally:
         conn.close()
@@ -1144,6 +1148,41 @@ async def generate_ai_draft(request: Request):
     except Exception:
         conn.rollback()
         raise
+    finally:
+        conn.close()
+
+
+async def generate_ai_draft_batch(request: Request):
+    """批量 AI 写作：围绕多个问题各生成一篇，逐篇成功/失败独立返回。
+
+    一篇失败不拖累整批；上限 BATCH_LIMIT 防误点烧掉多次调用的钱。
+    """
+    from geo.services import assistant_service
+    payload = await _json_body(request)
+    if isinstance(payload, JSONResponse):
+        return payload
+    tracker_id = request.path_params["tracker_id"]
+    tenant_id = _tenant(request)
+    conn = db.connect()
+    try:
+        if not repo.get_tracker(conn, tracker_id, tenant_id):
+            return _error(request, "NOT_FOUND", "tracker not found", 404)
+        if not assistant_service.available():
+            return _error(request, "NOT_CONFIGURED", "没有配置 LLM key，AI 写作不可用", 503)
+        question_ids = payload.get("question_ids") or []
+        if not isinstance(question_ids, list) or not all(
+            isinstance(x, str) and x for x in question_ids
+        ):
+            return _error(request, "VALIDATION_ERROR", "question_ids 必须是非空字符串数组")
+        try:
+            result = assistant_service.generate_draft_batch(
+                conn, tracker_id, tenant_id, question_ids,
+                reference=str(payload.get("reference") or "")[:2000],
+                style_key=str(payload.get("style") or "").strip() or "auto",
+            )
+        except assistant_service.AssistantError as exc:
+            return _error(request, exc.code, exc.message, 400)
+        return JSONResponse(result, status_code=201)
     finally:
         conn.close()
 
@@ -1458,22 +1497,34 @@ async def publish_article(request: Request):
                 status_code=400,
             )
 
-        # 渠道互斥:全部渠道先拿锁再入队;任何一个忙就全部放弃(不产生半套记录)
+        # 渠道互斥:全部渠道先拿锁再入队;任何一个忙就全部放弃(不产生半套记录)。
+        # 同平台多账号共用一个 profile，按 platform_key 去重，别自己锁自己（2026-12-01 审查）。
         locked_keys = []
         if settings.publish_worker_enabled:
+            keys = []
             for ch in targets:
-                if publish_service.try_channel_lock(ch["platform_key"]):
-                    locked_keys.append(ch["platform_key"])
+                if ch["platform_key"] not in keys:
+                    keys.append(ch["platform_key"])
+            for key in keys:
+                if publish_service.try_channel_lock(key):
+                    locked_keys.append(key)
                 else:
-                    for key in locked_keys:
-                        publish_service.release_channel_lock(key)
+                    for held in locked_keys:
+                        publish_service.release_channel_lock(held)
                     return _error(
-                        request, "CHANNEL_BUSY", f"{ch['platform_name']} 正在登录或发布中,稍后再试", 409
+                        request, "CHANNEL_BUSY", "该平台正在登录或发布中,稍后再试", 409
                     )
 
-        created, requeued, existing = repo.create_publications(conn, article_id, targets, _now())
-        to_dispatch = [*created, *requeued]
-        pub_channels = repo.get_publication_channels(conn, to_dispatch) if to_dispatch else []
+        try:
+            created, requeued, existing = repo.create_publications(conn, article_id, targets, _now())
+            to_dispatch = [*created, *requeued]
+            pub_channels = repo.get_publication_channels(conn, to_dispatch) if to_dispatch else []
+        except Exception:
+            # 入队失败且还没派 worker，锁没人归还——这里全放，否则该平台永久 409。
+            for key in locked_keys:
+                publish_service.release_channel_lock(key)
+            locked_keys.clear()
+            raise
     finally:
         conn.close()
 
@@ -2875,6 +2926,11 @@ def create_app() -> Starlette:
         Route(
             f"{settings.api_prefix}/trackers/{{tracker_id}}/articles/generate",
             generate_ai_draft,
+            methods=["POST"],
+        ),
+        Route(
+            f"{settings.api_prefix}/trackers/{{tracker_id}}/articles/generate-batch",
+            generate_ai_draft_batch,
             methods=["POST"],
         ),
 Route(f"{settings.api_prefix}/channels", list_channels, methods=["GET"]),

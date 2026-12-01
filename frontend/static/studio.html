@@ -252,6 +252,16 @@
   .fact .review-row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-top:7px; }
   .fact .review-row input { flex:1; min-width:150px; font-size: var(--fs-caption); padding:3px 7px; }
   .fact .review-row button { flex:none; }
+  /* 批量生成多选区：默认收起，点开才占地方，不干扰单篇生成。 */
+  .batch-toggle { font-size: var(--fs-meta); color: var(--accent); cursor: pointer; margin-top:7px; user-select:none; }
+  .batch-toggle:hover { text-decoration: underline; }
+  .batch-panel { border:1px solid var(--border); border-radius:8px; padding:9px 11px; margin-top:6px; background:var(--subtle); }
+  .batch-questions { max-height:168px; overflow:auto; display:flex; flex-direction:column; gap:4px; }
+  .batch-q { display:flex; align-items:center; gap:7px; font-size:var(--fs-meta); cursor:pointer; padding:3px 4px; border-radius:5px; }
+  .batch-q:hover { background:#fff; }
+  .batch-q input { flex:none; }
+  .batch-q span { flex:1; }
+  .batch-q small { color:var(--muted); font-size:var(--fs-caption); }
   /* 手工录入事实：手写文章没有 AI 生成的事实，得能自己补。 */
   .fact-adder { border: 1px dashed var(--border); border-radius: 8px; padding: 9px 11px; margin-bottom: 10px; background: #fff; }
   .fact-adder .label { margin: 0 0 6px; }
@@ -399,6 +409,15 @@ if (location.protocol === "file:") {
             <span class="md-hint">文章围绕它写，发布后按它归因</span>
           </div>
           <select id="newQuestion"><option value="">— 请选择要回答的问题 —</option></select>
+          <div class="batch-toggle" id="batchToggle"><span>▸ 批量生成：一次围绕多个问题各出一篇</span></div>
+          <div class="batch-panel" id="batchPanel" style="display:none">
+            <div class="hint" style="margin:6px 0">勾选要生成的问题（最多 10 个），每篇真调一次 LLM，请耐心等待。</div>
+            <div class="batch-questions" id="batchQuestions"></div>
+            <div style="margin-top:8px">
+              <button id="batchGenerate" class="primary">✦ 批量生成草稿</button>
+              <span class="hint" id="batchHint"></span>
+            </div>
+          </div>
           <div class="label">补充素材（可选）
             <span class="md-hint">你手上的一手信息，比库里的公开引用更有价值</span>
           </div>
@@ -554,6 +573,7 @@ const state = { articles: [], articleId: null, article: null, channels: [], impa
   clients: [],              // 按客户分组的全部文章（/v1/articles/grouped）
   industryFilter: "",       // 行业筛选
   expandedClients: new Set(), // 哪些客户块展开着
+  questions: [],            // 本对象的问题列表（单选下拉 + 批量多选共用）
   accountPick: {} }; // platform_key -> 当前选中的 channel_account id（同平台多账号下拉选）
 
 // 从 channels 按 platform_key 分组，保持首次出现顺序。
@@ -1117,15 +1137,14 @@ function channelSub(c) {
 }
 
 function renderChannelPlatformOptions() {
-  // 平台下拉：从已有账号去重（seed 过的平台），不另建平台清单，避免两张皮
+  // 平台下拉用后端给的静态清单；已有账号为空时仍能添加第一个账号。
   const sel = $("addAccountPlatform");
   if (!sel) return;
-  const seen = new Map();
-  state.channels.forEach((c) => { if (!seen.has(c.platform_key)) seen.set(c.platform_key, c.platform_name); });
+  const platforms = state.availablePlatforms || [];
   const keep = sel.value;
-  sel.innerHTML = Array.from(seen, ([key, name]) =>
-    '<option value="' + esc(key) + '">' + esc(name) + "</option>").join("");
-  if (keep && seen.has(keep)) sel.value = keep;
+  sel.innerHTML = platforms.map((p) =>
+    '<option value="' + esc(p.key) + '">' + esc(p.name) + "</option>").join("");
+  if (keep && platforms.some((p) => p.key === keep)) sel.value = keep;
 }
 
 function renderChannels() {
@@ -1341,6 +1360,9 @@ function renderImpact(data) {
 async function loadChannels() {
   const data = await api("/channels");
   state.channels = data.items || [];
+  // 可添加的平台来自后端静态发布器清单，不从已有账号推导——
+  // 删掉某平台最后一个账号后仍要能加回来（2026-12-01 审查）。
+  state.availablePlatforms = data.available_platforms || [];
   renderChannels();
 }
 
@@ -1504,8 +1526,10 @@ async function load() {
 }
 
 /* ---------- 交互 ---------- */
-$("saveDraft").addEventListener("click", async () => {
-  if (!state.article) return;
+// 保存逻辑抽出来给「保存」按钮和「点标题候选」共用。
+// 标题候选原来只改输入框不保存，用户以为选好了，切走再回来标题就丢了。
+async function saveCurrentDraft(quiet) {
+  if (!state.article) return false;
   $("saveDraft").disabled = true;
   try {
     const updated = await api("/articles/" + state.articleId, {
@@ -1517,13 +1541,16 @@ $("saveDraft").addEventListener("click", async () => {
     $("draftMeta").textContent = "v" + updated.version + " · " + (updated.template_key || "无模板");
     $("saveState").textContent = "已保存 · " + updated.updated_at.slice(11, 16);
     loadCrossCheck(); // 正文改了，「哪句缺依据」要跟着重算
-    toast("已保存，版本 v" + updated.version);
+    if (!quiet) toast("已保存，版本 v" + updated.version);
+    return true;
   } catch (e) {
     toast("保存失败：" + e.message, "error");
+    return false;
   } finally {
     $("saveDraft").disabled = false;
   }
-});
+}
+$("saveDraft").addEventListener("click", () => saveCurrentDraft(false));
 
 $("jumpFacts").addEventListener("click", () => {
   const panel = $("factsPanel");
@@ -1570,12 +1597,22 @@ async function pollArticleUntilSettled() {
   const deadline = Date.now() + 12 * 60 * 1000;
   const tick = async () => {
     if (!state.articleId || Date.now() > deadline) return;
+    // 只拉发布状态，绝不重绘编辑器——那会把服务端正文覆盖回输入框，
+    // 用户在这 12 分钟里未保存的编辑会被无声吞掉（2026-12-01 审查）。
     try {
-      await selectArticle(state.articleId);
-    } catch (e) { return; }
-    const pubs = (state.article && state.article.publications) || [];
-    const busy = pubs.some((p) => p.status === "queued" || p.status === "running");
-    if (busy) setTimeout(tick, 5000);
+      const fresh = await api("/articles/" + state.articleId);
+      if (state.article && state.article.id === fresh.id) {
+        state.article.publications = fresh.publications || [];
+      }
+      const pubs = fresh.publications || [];
+      const busy = pubs.some((p) => p.status === "queued" || p.status === "running");
+      const done = pubs.filter((p) => ["published", "blocked", "failed", "unknown"].includes(p.status)).length;
+      $("publishState").textContent = busy
+        ? "发布中：" + busy + " 条排队/执行（浏览器自动化，分钟级）"
+        : pubs.length ? "发布已结束：" + done + "/" + pubs.length + " 条有终态，刷新看详情" : "";
+      if (busy) { setTimeout(tick, 5000); return; }
+      $("publishBtn").disabled = false;
+    } catch (e) { $("publishBtn").disabled = false; return; }
   };
   setTimeout(tick, 5000);
 }
@@ -1588,12 +1625,25 @@ async function ensureQuestions() {
   if (questionOptionsLoaded) return;
   try {
     const data = await api("/trackers/" + TRACKER + "/questions");
+    state.questions = data.items || [];
     $("newQuestion").innerHTML = '<option value="">暂不绑定</option>' +
-      (data.items || []).map(function (q) {
+      state.questions.map(function (q) {
         return '<option value="' + esc(q.id) + '">' + esc(q.text) + "</option>";
       }).join("");
+    renderBatchQuestions();
     questionOptionsLoaded = true;
   } catch (e) { toast("问题列表读取失败：" + e.message, "error"); }
+}
+
+// 批量问题多选列表：和单选下拉共用 state.questions，一次渲染多处使用。
+function renderBatchQuestions() {
+  var box = $("batchQuestions");
+  if (!box) return;
+  var qs = state.questions || [];
+  box.innerHTML = qs.map(function (q) {
+    return '<label class="batch-q"><input type="checkbox" value="' + esc(q.id) + '">' +
+      '<span>' + esc(q.text) + '</span><small>' + esc(q.tier === 'core' ? '核心' : '长尾') + '</small></label>';
+  }).join("") || '<span class="hint">暂无问题</span>';
 }
 
 async function openNew(preferred) {
@@ -1786,20 +1836,79 @@ $("aiGenerateTop").addEventListener("click", async function () {
   generateArticle(q, ($("aiReference") && $("aiReference").value) || "", this, null);
 });
 
+// 批量生成：一次围绕多个问题各出一篇。逐篇失败不影响其余，结果如实回报。
+$("batchToggle").addEventListener("click", function () {
+  var panel = $("batchPanel");
+  var open = panel.style.display === "none";
+  panel.style.display = open ? "" : "none";
+  this.querySelector("span").textContent = (open ? "▾" : "▸") + " 批量生成：一次围绕多个问题各出一篇";
+});
+
+$("batchGenerate").addEventListener("click", async function () {
+  await ensureQuestions();
+  var ids = Array.from($("batchQuestions").querySelectorAll("input:checked"))
+    .map(function (i) { return i.value; });
+  if (!ids.length) {
+    toast("先勾选要生成的问题（至少一个）", "error");
+    return;
+  }
+  var btn = this;
+  btn.disabled = true;
+  var original = btn.textContent;
+  btn.textContent = "生成中…（" + ids.length + " 篇，真调 LLM）";
+  $("batchHint").textContent = "";
+  try {
+    var result = await api("/trackers/" + TRACKER + "/articles/generate-batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        question_ids: ids,
+        reference: ($("aiReference") && $("aiReference").value || "").trim(),
+        style: ($("aiStyle") && $("aiStyle").value) || "auto",
+      }),
+    });
+    await reloadGrouped();
+    var msg = "批量完成：成功 " + result.succeeded + "/" + result.requested + " 篇";
+    if (result.failed && result.failed.length) {
+      msg += "，" + result.failed.length + " 篇失败（" +
+        result.failed.slice(0, 2).map(function (f) { return f.code; }).join("、") + "）";
+      $("batchHint").textContent = "失败：" + result.failed.map(function (f) {
+        return (f.question_id || "").slice(0, 8) + " " + f.message;
+      }).join("；").slice(0, 160);
+    }
+    toast(msg, result.failed && result.failed.length ? "error" : "success");
+    // 选中第一篇成功生成的，让编辑器直接可核对
+    if (result.created && result.created.length) {
+      state.titleCandidates = result.created[0].title_candidates || [];
+      await selectArticle(result.created[0].id);
+    }
+  } catch (e) {
+    toast("批量生成失败：" + (e.message || "请稍后重试"), "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = original;
+  }
+});
+
 // 正文编辑：输入即刷新预览与合规提示（原监听在 renderEditor 里反复叠加，
 // 切文章次数多了会触发 N 次，这里改为只绑一次）。
 $("body").addEventListener("input", function () {
   checkCompliance(this.value);
   renderPreview(this.value);
 });
-// 点标题候选：换进标题框并高亮当前选中，不动正文。
-$("titleCandidates").addEventListener("click", function (e) {
+// 点标题候选：换进标题框、高亮当前选中，并立即保存。
+// 只改输入框不保存的话，用户以为选好了，切换文章再回来标题就退回旧的。
+$("titleCandidates").addEventListener("click", async function (e) {
   var btn = e.target.closest("[data-title]");
   if (!btn) return;
-  $("title").value = btn.getAttribute("data-title");
+  var picked = btn.getAttribute("data-title");
+  if ($("title").value === picked) return;  // 点已选中的不用重复保存
+  $("title").value = picked;
   Array.from(this.children).forEach(function (b) {
     b.classList.toggle("picked", b === btn);
   });
+  var ok = await saveCurrentDraft(true);   // 静默保存，toast 太吵；失败才提示
+  if (ok) $("saveState").textContent = "标题已选并保存 · " + new Date().toTimeString().slice(0, 5);
 });
 
 $("imageFile").addEventListener("change", async function (e) {
